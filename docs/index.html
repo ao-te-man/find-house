@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>深圳找房极简地图</title>
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- 左侧找房对比看板（默认约占半屏，支持双栏卡片 + 自由拖拽宽度） -->
+    <div id="sidebarWrapper" class="sidebar-wrapper">
+      <aside id="sidebar" class="sidebar">
+        <header class="sidebar-header">
+          <div class="brand">
+            <span class="brand-logo">🏠</span>
+            <div>
+              <h1 class="brand-title">深圳找房极简地图</h1>
+              <p class="brand-subtitle" id="brandSubtitle">自动保存到本地 · 高德真实数据</p>
+            </div>
+          </div>
+
+          <div class="header-right-cluster">
+            <!-- 侧边栏比例快捷切换 -->
+            <div class="split-preset-group" id="sidebarPresetGroup" title="切换左侧看板与地图的屏幕占比">
+              <button type="button" class="split-preset-btn" data-width="34vw">窄栏</button>
+              <button type="button" class="split-preset-btn active" data-width="48vw">对半</button>
+              <button type="button" class="split-preset-btn" data-width="60vw">宽屏</button>
+            </div>
+
+            <!-- 主人操作按钮（访客只读模式下自动隐藏） -->
+            <div class="header-actions owner-only">
+              <button id="btnShare" class="share-pill-btn" title="打包纯静态只读网页版（用于 Git Push 托管分享）">
+                📦 静态发布
+              </button>
+              <button id="btnExportImport" class="icon-btn" title="备份导出 / 恢复数据">💾</button>
+              <button id="btnSettings" class="icon-btn" title="高德 Key 与飞书链接设置">⚙️</button>
+            </div>
+
+            <!-- 访客只读徽章（仅只读模式下显示） -->
+            <div class="readonly-badge visitor-only">👀 只读浏览</div>
+          </div>
+        </header>
+
+      <!-- 固定锁定的工作地点卡片 -->
+      <section class="company-locked-bar">
+        <div class="company-info" id="btnFocusCompany" title="点击定位到公司">
+          <span class="company-lock-icon">🏢</span>
+          <div class="company-texts">
+            <div class="company-label">工作地点（自动测算通勤）</div>
+            <div class="company-name" id="companyNameText">腾讯企鹅岛·云海大厦3栋</div>
+          </div>
+        </div>
+        <div class="company-btns">
+          <button id="btnCircleCompany" class="mini-link-btn" title="看看离公司 3公里 / 5公里 范围有多大">3/5km圈</button>
+          <button id="btnChangeCompany" class="mini-link-btn owner-only" title="更换工作楼栋位置">修改</button>
+        </div>
+      </section>
+
+      <!-- 添加地点入口（访客只读模式下自动隐藏） -->
+      <section class="search-section owner-only">
+        <div class="search-row">
+          <div class="search-box">
+            <span class="search-icon">🔍</span>
+            <input
+              id="globalSearchInput"
+              type="text"
+              placeholder="搜村名 / 公寓 / 小区 / 商场，标到地图上..."
+              autocomplete="off"
+            />
+            <button id="btnClearSearch" class="clear-input-btn hidden" title="清空">✕</button>
+          </div>
+          <button id="btnPickOnMap" class="pick-map-btn" title="直接在地图上点一下添加标记">📍 地图点选</button>
+        </div>
+
+        <div id="searchResultsDropdown" class="search-dropdown hidden"></div>
+      </section>
+
+      <!-- 统一的「我的标记」分类筛选与列表 -->
+      <div class="list-header">
+        <div class="filter-pills" id="kindFilterBar">
+          <button class="filter-pill active" data-kind="all">全部 <span id="countAll">0</span></button>
+          <button class="filter-pill" data-kind="area">🏘️ 找房区域 <span id="countArea">0</span></button>
+          <button class="filter-pill" data-kind="house">🏠 具体房子 <span id="countHouse">0</span></button>
+          <button class="filter-pill" data-kind="spot">⭐ 重要地点 <span id="countSpot">0</span></button>
+        </div>
+      </div>
+
+        <div id="placeListContainer" class="place-list"></div>
+      </aside>
+
+      <!-- 自由拖拽分屏线 & 折叠按钮 -->
+      <div id="sidebarResizer" class="sidebar-resizer" title="左右拖动自由调整看板与地图的比例"></div>
+      <button id="btnToggleSidebar" class="sidebar-collapse-btn" title="收起/展开左侧看板">◀</button>
+    </div>
+
+    <!-- 中间纯净地图区 -->
+    <main class="map-workspace">
+      <div id="mapContainer" class="map-canvas"></div>
+
+      <!-- 地图点选提示条 -->
+      <div id="pickModeBanner" class="floating-pick-banner hidden">
+        <span id="pickModeText">请在地图上点击你想标记的位置...</span>
+        <button id="btnCancelPick" class="banner-close-btn">取消 (Esc)</button>
+      </div>
+
+      <!-- 右上角地图控制条 -->
+      <div class="map-top-controls">
+        <div class="style-seg-group" id="baseStyleGroup">
+          <button class="seg-btn" data-style="minimal" title="只留道路水系绿地，最干净">极简无楼栋</button>
+          <button class="seg-btn active" data-style="minimal_building" title="去掉所有杂乱商铺文字，保留小区楼栋形状">极简+楼栋</button>
+          <button class="seg-btn" data-style="standard" title="临时切回普通高德地图核对细节">普通地图</button>
+          <button class="seg-btn" data-style="satellite" title="看卫星航拍图（看工地、握手楼密度）">卫星图</button>
+        </div>
+
+        <label class="metro-toggle-pill">
+          <input type="checkbox" id="chkToggleMetro" checked />
+          <span>🚇 深圳地铁线</span>
+        </label>
+
+        <button id="btnResetView" class="metro-toggle-pill action-pill-btn" title="回到默认视野">
+          🎯 默认视角
+        </button>
+
+        <button id="btnSaveCurrentView" class="metro-toggle-pill action-pill-btn owner-only" title="把你当前缩放和拖动好的画面保存为每次刷新的默认视角">
+          📌 设当前为默认
+        </button>
+
+        <button id="btnToggleFeishuTop" class="metro-toggle-pill feishu-toggle-btn" title="在屏幕右侧展开/收起找房飞书文档">
+          📄 飞书文档
+        </button>
+      </div>
+
+      <!-- 右侧边缘快捷拉手（飞书文档未展开时显示） -->
+      <button id="btnFeishuEdgeTab" class="feishu-edge-tab" title="点击展开右侧飞书找房笔记">
+        <span>📄</span>
+        <span class="edge-tab-text">飞书文档</span>
+      </button>
+
+      <!-- 地图上的路线/周边显示清理条 -->
+      <div id="activeOverlayBar" class="floating-overlay-bar hidden">
+        <span id="activeOverlayText"></span>
+        <button id="btnClearOverlays" class="overlay-clear-btn">✕ 关掉路线/周边显示</button>
+      </div>
+
+      <!-- 点击地铁站弹出的小卡片 -->
+      <div id="metroStationPopup" class="floating-station-card hidden"></div>
+    </main>
+
+    <!-- 右侧飞书云文档分屏栏（默认收起隐藏！） -->
+    <section id="feishuPanel" class="feishu-panel hidden">
+      <div id="feishuResizer" class="feishu-resizer" title="左右拖拽调节飞书文档宽度"></div>
+      <header class="feishu-header">
+        <div class="feishu-title-group">
+          <span class="feishu-icon">📄</span>
+          <strong>找房飞书文档</strong>
+        </div>
+        <div class="feishu-controls">
+          <button class="feishu-size-btn active" data-width="35vw" title="占屏幕右三分之一">右1/3</button>
+          <button class="feishu-size-btn" data-width="50vw" title="占屏幕右半边">右半屏</button>
+          <button id="btnReloadFeishu" class="feishu-action-btn" title="刷新文档">🔄</button>
+          <a id="linkOpenFeishuNewTab" href="https://my.feishu.cn/docx/Ls88dzPstoD33Cx5H8kc1pMEnzc" target="_blank" rel="noopener" class="feishu-open-link" title="在飞书新标签页中打开">
+            ↗ 新窗口打开
+          </a>
+          <button id="btnCloseFeishu" class="feishu-close-btn" title="收起飞书文档">✕ 收起</button>
+        </div>
+      </header>
+      <div class="feishu-auth-tip">
+        <span>🔒 仅已获你授权的飞书账号可见。若下方空白（未登录飞书登录页无法内嵌），请点右上角 <strong>「↗ 新窗口打开」</strong> 登录查看（登录后点 🔄 刷新）。</span>
+      </div>
+      <div class="feishu-iframe-wrap">
+        <iframe
+          id="feishuIframe"
+          src="about:blank"
+          allow="clipboard-read; clipboard-write; fullscreen"
+          title="找房飞书文档"
+        ></iframe>
+      </div>
+    </section>
+  </div>
+
+  <!-- 弹窗 1：添加 / 编辑标记 -->
+  <div id="placeModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="placeModalTitle">➕ 添加到我的找房地图</h2>
+        <button class="modal-close" data-close="placeModal">✕</button>
+      </div>
+      <form id="placeForm" class="modal-body">
+        <input type="hidden" id="placeId" />
+        <input type="hidden" id="placeLng" />
+        <input type="hidden" id="placeLat" />
+        <input type="hidden" id="placeAddress" />
+
+        <div class="form-group">
+          <label>1. 地点名称</label>
+          <input type="text" id="placeName" required placeholder="例如：坪洲新村 / 西格公寓 / 富通城 / 壹方城" />
+          <span id="placeAddrHint" class="addr-hint"></span>
+        </div>
+
+        <div class="form-group">
+          <label>2. 这是什么类型的点？</label>
+          <div class="kind-selector" id="kindSelector">
+            <label class="kind-card active" data-kind="area">
+              <input type="radio" name="placeKind" value="area" checked />
+              <span class="kind-icon">🏘️</span>
+              <div>
+                <div class="kind-title">找房区域（城中村 / 公寓楼 / 小区）</div>
+                <div class="kind-desc">这里房源多，先标出来关注或去现场看看</div>
+              </div>
+            </label>
+            <label class="kind-card" data-kind="house">
+              <input type="radio" name="placeKind" value="house" />
+              <span class="kind-icon">🏠</span>
+              <div>
+                <div class="kind-title">具体某套房子</div>
+                <div class="kind-desc">已经看到帖子或中介发的具体房源</div>
+              </div>
+            </label>
+            <label class="kind-card" data-kind="spot">
+              <input type="radio" name="placeKind" value="spot" />
+              <span class="kind-icon">⭐</span>
+              <div>
+                <div class="kind-title">其他重要地点</div>
+                <div class="kind-desc">常去商场、班车上车点、健身房、公园等</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-row two-col">
+          <div class="form-group">
+            <label>3. 租金或大概价位（选填）</label>
+            <input type="text" id="placePrice" placeholder="如：2800 或 2.5k-3.5k" />
+          </div>
+          <div class="form-group">
+            <label>房源链接（选填）</label>
+            <input type="text" id="placeLink" placeholder="小红书/豆瓣/贝壳网址（可不填）" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>随手备注（选填）</label>
+          <textarea id="placeNotes" rows="2" placeholder="随便记两句，比如：离地铁近、周末去扫街、民水民电..."></textarea>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="secondary-btn" data-close="placeModal">取消</button>
+          <button type="submit" class="primary-btn">保存到地图</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 弹窗 2：纯静态只读版构建与国内免翻墙托管说明 -->
+  <div id="shareModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>📦 导出静态只读网页（Git Push 国内免翻墙方案）</h2>
+        <button class="modal-close" data-close="shareModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="share-explain-box">
+          <p>✅ <strong>100% 合规且关机可用</strong>：每次你在本地保存标记，系统都会自动将当前地图与路线快照打包到项目内的 <code>docs/</code> 纯静态目录（已自动剥离服务端私钥，天生物理只读）。</p>
+          <p style="margin-top:6px">🚀 <strong>国内不翻墙秒开做法</strong>：代码 Push 到 GitHub 后，用 <strong>腾讯云 EdgeOne Pages</strong>（或阿里云 ESA Pages / 公司内网 <code>with.woa.com</code>）关联该 GitHub 仓库并将输出目录填为 <code>docs</code>，国内手机微信直连秒开！</p>
+        </div>
+
+        <div id="shareStatusArea" class="share-status-area"></div>
+
+        <div class="modal-footer" style="justify-content:space-between">
+          <a href="./?readonly=1" target="_blank" class="card-link-btn" style="font-size:12px">👀 本机预览访客只读效果</a>
+          <button type="button" class="secondary-btn" data-close="shareModal">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 3：高德 Key 与飞书链接设置 -->
+  <div id="settingsModal" class="modal-backdrop hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2>⚙️ 基础设置</h2>
+        <button class="modal-close" data-close="settingsModal">✕</button>
+      </div>
+      <form id="settingsForm" class="modal-body">
+        <div class="form-group">
+          <label>右侧嵌入的飞书文档网址</label>
+          <input type="url" id="cfgFeishuUrl" placeholder="https://my.feishu.cn/docx/..." />
+        </div>
+        <div class="form-group">
+          <label>高德 Web端 (JS API 2.0) Key</label>
+          <input type="text" id="cfgJsKey" required />
+        </div>
+        <div class="form-group">
+          <label>高德 Web端 安全密钥 (securityJsCode)</label>
+          <input type="text" id="cfgSecurityCode" />
+        </div>
+        <div class="form-group">
+          <label>高德 Web服务 Key</label>
+          <input type="text" id="cfgWebServiceKey" required />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="secondary-btn" data-close="settingsModal">取消</button>
+          <button type="submit" class="primary-btn">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 弹窗 4：数据导出与恢复 -->
+  <div id="backupModal" class="modal-backdrop hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2>💾 数据备份与恢复</h2>
+        <button class="modal-close" data-close="backupModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="form-help">你的所有标记都已由本地后端实时自动保存在文件夹的 <code>data/store.json</code> 中，关机或刷新都不会丢失。你也可以手动导出备份：</p>
+        <div class="backup-actions">
+          <button id="btnDownloadJson" type="button" class="primary-btn">⬇️ 导出备份文件 (.json)</button>
+          <label class="secondary-btn upload-label">
+            📂 从备份文件恢复
+            <input type="file" id="inputImportJson" accept=".json,application/json" class="hidden" />
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

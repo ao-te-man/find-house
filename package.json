@@ -1,0 +1,9 @@
+{
+  "name": "shenzhen-rent-map",
+  "version": "1.0.0",
+  "description": "深圳专属极简找房地图工作台（高德真实地理数据 + 极简去噪底图 + 地铁通勤与周边雷达）",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

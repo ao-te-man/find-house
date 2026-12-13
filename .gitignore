@@ -1,0 +1,4 @@
+.DS_Store
+node_modules/
+# 保护本地含服务端私钥的数据目录不上传到 GitHub（仅上传脱敏后的 docs/ 纯静态只读目录）
+data/
