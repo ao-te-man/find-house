@@ -30,8 +30,8 @@
 
             <!-- 主人操作按钮（访客只读模式下自动隐藏） -->
             <div class="header-actions owner-only">
-              <button id="btnShare" class="share-pill-btn" title="打包纯静态只读网页版（用于 Git Push 托管分享）">
-                📦 静态发布
+              <button id="btnShare" class="share-pill-btn" title="一键把最新标记同步更新到线上只读网址">
+                🚀 同步到线上
               </button>
               <button id="btnExportImport" class="icon-btn" title="备份导出 / 恢复数据">💾</button>
               <button id="btnSettings" class="icon-btn" title="高德 Key 与飞书链接设置">⚙️</button>
@@ -252,23 +252,25 @@
     </div>
   </div>
 
-  <!-- 弹窗 2：纯静态只读版构建与国内免翻墙托管说明 -->
+  <!-- 弹窗 2：网页内一键同步更新到线上只读网站 -->
   <div id="shareModal" class="modal-backdrop hidden">
-    <div class="modal-card">
+    <div class="modal-card modal-sm">
       <div class="modal-header">
-        <h2>📦 导出静态只读网页（Git Push 国内免翻墙方案）</h2>
+        <h2>🚀 一键同步到线上只读网站</h2>
         <button class="modal-close" data-close="shareModal">✕</button>
       </div>
       <div class="modal-body">
         <div class="share-explain-box">
-          <p>✅ <strong>100% 合规且关机可用</strong>：每次你在本地保存标记，系统都会自动将当前地图与路线快照打包到项目内的 <code>docs/</code> 纯静态目录（已自动剥离服务端私钥，天生物理只读）。</p>
-          <p style="margin-top:6px">🚀 <strong>国内不翻墙秒开做法</strong>：代码 Push 到 GitHub 后，用 <strong>腾讯云 EdgeOne Pages</strong>（或阿里云 ESA Pages / 公司内网 <code>with.woa.com</code>）关联该 GitHub 仓库并将输出目录填为 <code>docs</code>，国内手机微信直连秒开！</p>
+          <p>🔗 <strong>你的永久线上只读网址</strong>：<br/>
+            <a href="https://find-house-9tz.pages.dev" target="_blank" rel="noopener" style="color:#2563eb;font-weight:700">https://find-house-9tz.pages.dev</a>
+          </p>
+          <p style="margin-top:8px">💡 你在本机增删改完标记后，不用敲任何命令，直接点下面按钮就会自动打包并推送到线上（约 15 秒生效）。</p>
         </div>
 
         <div id="shareStatusArea" class="share-status-area"></div>
 
         <div class="modal-footer" style="justify-content:space-between">
-          <a href="./?readonly=1" target="_blank" class="card-link-btn" style="font-size:12px">👀 本机预览访客只读效果</a>
+          <a href="./?readonly=1" target="_blank" class="card-link-btn" style="font-size:12px">👀 本机预览只读效果</a>
           <button type="button" class="secondary-btn" data-close="shareModal">关闭</button>
         </div>
       </div>

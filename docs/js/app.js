@@ -244,24 +244,38 @@ function toggleFeishuPanel(forceOpen = null) {
   }, 190);
 }
 
-// ==================== 纯静态只读版打包导出 ====================
+// ==================== 网页内一键自动推送更新到线上 ====================
 function renderShareModalContent() {
   const area = document.getElementById('shareStatusArea');
   area.innerHTML = `
     <button id="btnBuildStaticNow" type="button" class="primary-btn" style="width:100%;padding:10px">
-      🔄 立即同步最新数据到 docs/ 静态目录
+      🚀 一键推送最新标记到线上网站
     </button>
-    <div id="staticBuildResult" style="font-size:12px;color:#15803d;font-weight:600"></div>
+    <div id="staticBuildResult" style="font-size:12.5px;line-height:1.55;font-weight:600"></div>
   `;
 
   document.getElementById('btnBuildStaticNow').onclick = async () => {
+    const btn = document.getElementById('btnBuildStaticNow');
     const resEl = document.getElementById('staticBuildResult');
-    resEl.textContent = '正在打包静态只读文件...';
+    btn.disabled = true;
+    btn.textContent = '⏳ 正在自动打包并推送到 GitHub...';
+    resEl.style.color = '#475569';
+    resEl.textContent = '';
+
     try {
-      const r = await triggerStaticBuild();
-      resEl.textContent = `✅ 已同步 ${r.placesCount} 个标记到 docs/ 文件夹！现在直接 git add docs && git commit && git push 即可更新线上只读页面。`;
+      const r = await triggerStaticBuild(true);
+      resEl.style.color = '#15803d';
+      if (r.alreadyUpToDate) {
+        resEl.textContent = `✅ 线上已经是最新数据（共 ${r.placesCount} 个标记），无需重复推送！`;
+      } else {
+        resEl.textContent = `✅ 已自动推送到 GitHub（共 ${r.placesCount} 个标记）！约 15~20 秒后线上网址就会显示最新内容。`;
+      }
     } catch (err) {
+      resEl.style.color = '#e11d48';
       resEl.textContent = '❌ ' + err.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🚀 一键推送最新标记到线上网站';
     }
   };
 }

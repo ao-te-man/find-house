@@ -34,10 +34,14 @@ export async function saveStore(store) {
   return data;
 }
 
-export async function triggerStaticBuild() {
-  const resp = await fetch('./api/build-static', { method: 'POST' });
+export async function triggerStaticBuild(pushToGit = true) {
+  const resp = await fetch('./api/build-static', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pushToGit })
+  });
   const data = await resp.json();
-  if (!resp.ok) throw new Error(data.error || '打包静态版失败');
+  if (!resp.ok) throw new Error(data.error || '同步线上失败');
   return data;
 }
 

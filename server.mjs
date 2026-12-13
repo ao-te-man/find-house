@@ -1,8 +1,12 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const execFileAsync = promisify(execFile);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -621,12 +625,44 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, { ok: true, store: { ...next, readonly: false } });
   }
 
-  // 3. 构建导出纯静态只读站点（供 Git Push / 静态平台托管）
+  // 3. 一键打包静态目录并自动 Git Push 到线上（仅限本机主人调用，免敲任何 git 命令）
   if (pathname === '/api/build-static' && req.method === 'POST') {
     if (!owner) {
       return sendJson(res, 403, { error: '无权操作' });
     }
+    const body = await readBody(req).catch(() => ({}));
     const result = await buildStaticReadonlySite();
+
+    if (body.pushToGit) {
+      try {
+        await execFileAsync('git', ['add', 'docs'], { cwd: __dirname });
+        const { stdout: statusOut } = await execFileAsync('git', ['status', '--porcelain', 'docs'], {
+          cwd: __dirname
+        });
+        if (!statusOut.trim()) {
+          return sendJson(res, 200, {
+            ok: true,
+            pushed: false,
+            alreadyUpToDate: true,
+            ...result
+          });
+        }
+        const timeStr = new Date().toLocaleString('zh-CN', { hour12: false });
+        await execFileAsync('git', ['commit', '-m', `Sync map places (${timeStr})`], {
+          cwd: __dirname
+        });
+        await execFileAsync('git', ['push', 'origin', 'main'], {
+          cwd: __dirname,
+          timeout: 25000
+        });
+        return sendJson(res, 200, { ok: true, pushed: true, ...result });
+      } catch (err) {
+        return sendJson(res, 500, {
+          error: '自动推送 GitHub 失败: ' + (err.stderr || err.message || '请检查网络')
+        });
+      }
+    }
+
     return sendJson(res, 200, { ok: true, ...result });
   }
 

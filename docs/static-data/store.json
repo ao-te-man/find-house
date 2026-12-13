@@ -1,12 +1,12 @@
 {
   "readonly": true,
-  "staticBuildAt": "2026-12-13T16:55:43.140Z",
+  "staticBuildAt": "2026-12-13T17:15:18.656Z",
   "settings": {
     "city": "深圳",
     "jsKey": "61498b187abc2d9b95a8a3adf034e7ca",
     "securityJsCode": "154c8d4c741e051fceae7ce77166472e",
     "webServiceKey": "",
-    "baseStyle": "minimal_building",
+    "baseStyle": "standard",
     "showMetro": true,
     "defaultCenter": [
       113.87476,
