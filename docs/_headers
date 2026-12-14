@@ -5,6 +5,9 @@
 /static-data/*
   Cache-Control: no-cache
 
+/uploads/*
+  Cache-Control: public, max-age=31536000, immutable
+
 /*.js
   Cache-Control: no-cache
 

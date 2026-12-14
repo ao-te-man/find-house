@@ -74,6 +74,16 @@ export async function triggerStaticBuild(pushToGit = true) {
   return readJsonResponse(resp, '同步线上失败');
 }
 
+export async function uploadCompressedImage(dataUrl) {
+  if (IS_PURE_STATIC) throw new Error('只读模式下无法上传图片');
+  const resp = await fetch('./api/upload-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dataUrl })
+  });
+  return readJsonResponse(resp, '图片上传失败');
+}
+
 export async function fetchMetroCache() {
   if (!IS_PURE_STATIC) {
     try {
@@ -105,9 +115,12 @@ export async function saveMetroCache(lines) {
   } catch {}
 }
 
-export async function searchRealPlaces(keywords, { types = '', signal } = {}) {
+export async function searchRealPlaces(keywords, { types = '', lng, lat, signal } = {}) {
   const params = new URLSearchParams({ keywords, city: '深圳' });
   if (types) params.set('types', types);
+  if (Number.isFinite(lng) && Number.isFinite(lat)) {
+    params.set('location', `${Number(lng).toFixed(6)},${Number(lat).toFixed(6)}`);
+  }
   const resp = await fetch(`./api/amap/search?${params.toString()}`, { signal });
   const data = await readJsonResponse(resp, '搜索失败');
   return data.pois || [];
