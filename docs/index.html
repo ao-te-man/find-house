@@ -70,12 +70,15 @@
           <div class="search-row">
             <label class="search-box">
               <span class="i search-icon" aria-hidden="true">🔍</span>
-              <input id="globalSearchInput" type="text" placeholder="搜村名 / 公寓 / 小区 / 酒店 / 商场，标到地图上" autocomplete="off" enterkeyhint="search" />
+              <input id="globalSearchInput" type="text" placeholder="搜小区/酒店，或直接粘贴小红书链接…" autocomplete="off" enterkeyhint="search" />
               <kbd class="kbd-hint" id="searchKbdHint">/</kbd>
               <button type="button" id="btnClearSearch" class="clear-input-btn hidden" title="清空" aria-label="清空搜索">
                 <span class="i is-sym" aria-hidden="true">✕</span>
               </button>
             </label>
+            <button id="btnSmartImport" type="button" class="btn btn-outline pick-map-btn" title="粘贴小红书链接/口令或司内租房群消息，自动识别房源位置、租金与图片">
+              <span class="i" aria-hidden="true">📋</span><span>识别房源</span>
+            </button>
             <button id="btnPickOnMap" class="btn btn-outline pick-map-btn" title="直接在地图上点一下添加标记">
               <span class="i" aria-hidden="true">📍</span><span>地图点选</span>
             </button>
@@ -153,11 +156,11 @@
         <button id="btnSaveCurrentView" class="map-ctrl-btn owner-only" title="把当前画面保存为每次打开的默认视角" aria-label="设为默认视角"><span class="i" aria-hidden="true">📌</span></button>
       </div>
 
-      <!-- 路线 / 周边显示清理条 -->
+      <!-- 路线 / 范围圈清理条 -->
       <div id="activeOverlayBar" class="floating-overlay-bar glass hidden">
         <span class="overlay-icon" id="activeOverlayIcon"></span>
         <span id="activeOverlayText" class="overlay-text"></span>
-        <button id="btnClearOverlays" class="overlay-clear-btn" title="关掉路线 / 周边显示" aria-label="关掉路线或周边显示">
+        <button id="btnClearOverlays" class="overlay-clear-btn" title="关掉路线显示" aria-label="关掉路线显示">
           <span class="i is-sym" aria-hidden="true">✕</span>
         </button>
       </div>
@@ -215,6 +218,17 @@
           <label for="placeName">地点名称</label>
           <input type="text" id="placeName" required placeholder="例如：坪洲新村 / 西格公寓 / 亚朵酒店 / 壹方城" />
           <span id="placeAddrHint" class="addr-hint"></span>
+          <div id="modalPoiPicker" class="modal-poi-picker hidden">
+            <div class="mpp-head">
+              <span id="modalPoiPickerLabel" class="mpp-label">📍 自动匹配位置</span>
+              <button type="button" id="btnToggleModalLocSearch" class="mpp-change-btn">🔍 换个小区</button>
+            </div>
+            <div id="modalPoiChips" class="mpp-chips"></div>
+            <div id="modalLocSearchWrap" class="mpp-search hidden">
+              <input type="text" id="modalLocSearchInput" placeholder="输入深圳小区 / 公寓 / 村名搜索定位…" autocomplete="off" />
+              <div id="modalLocResults" class="mpp-results"></div>
+            </div>
+          </div>
         </div>
 
         <div class="form-group">
@@ -244,6 +258,19 @@
         <div class="form-group spot-cat-group hidden" id="spotCategoryGroup">
           <label>地点分类</label>
           <div class="spot-cat-selector" id="spotCatSelector"></div>
+        </div>
+
+        <div class="form-group spot-cat-group hidden" id="houseSourceGroup">
+          <div class="form-label-row">
+            <label>房源来源 <em>选填 · 点已选项可取消</em></label>
+            <button type="button" id="btnModalPasteParse" class="inline-magic-btn" title="粘贴小红书链接/口令或群招租消息，自动填好租金、链接、备注和图片">✨ 粘贴文案自动填表</button>
+          </div>
+          <div class="spot-cat-selector" id="houseSourceSelector"></div>
+        </div>
+
+        <div class="form-group spot-cat-group" id="placeStatusGroup">
+          <label>看房进度标记 <em>选填 · 点已选项可清除</em></label>
+          <div class="spot-cat-selector" id="modalStatusSelector"></div>
         </div>
 
         <div class="form-row two-col">
@@ -372,6 +399,37 @@
       <div class="lb-strip" id="lbStrip"></div>
     </div>
   </dialog>
+
+  <!-- ==================== 弹窗 6：粘贴链接 / 群消息一键智能识别房源 ==================== -->
+  <dialog id="smartImportModal" class="modal modal-sm">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>📋 自动识别房源</h2>
+        <button type="button" class="modal-close" data-close="smartImportModal" aria-label="关闭"><span class="i is-sym" aria-hidden="true">✕</span></button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="smartImportText">粘贴小红书分享链接/口令，或司内租房群消息</label>
+          <textarea
+            id="smartImportText"
+            rows="4"
+            placeholder="例如：&#10;1) 直接粘贴小红书分享口令或 https://xhslink.com/... 链接（自动提取标题、正文、租金、高德定位与原帖实拍图）&#10;2) 粘贴司内租房群 / 企微群 / 豆瓣的整段转租文字"
+          ></textarea>
+        </div>
+        <div class="form-group">
+          <label>预设来源 <em>可自动识别，也可手动指定</em></label>
+          <div class="spot-cat-selector" id="smartSourcePreset"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-quiet" data-close="smartImportModal">取消</button>
+        <button type="button" id="btnRunSmartImport" class="btn btn-primary">✨ 自动识别并定位</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 看房标记一键选择菜单（点任意卡片上的「标记」直接弹出，免循环盲点） -->
+  <div id="statusPopover" class="status-popover glass hidden" role="menu" aria-label="选择看房状态"></div>
 
   <script type="module" src="./js/app.js"></script>
 </body>

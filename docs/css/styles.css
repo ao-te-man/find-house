@@ -1171,61 +1171,199 @@ body.is-resizing {
   font-weight: 600;
 }
 
-/* ==================== 看房状态 ==================== */
+/* ==================== 看房状态 & 弹出选择菜单 & 房源来源胶囊 ==================== */
 .status-btn,
 .status-chip {
+  --st-c: var(--ink-2);
+  --st-ink: var(--ink-1);
+  --st-soft: var(--canvas-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 3.5px;
   min-width: 24px;
-  height: 22px;
-  padding: 0 5px;
+  height: 23px;
+  padding: 0 8px;
   border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
   flex-shrink: 0;
 }
 
 .status-btn .i,
 .status-chip .i {
-  font-size: 12.5px;
+  font-size: 12px;
+}
+
+.status-btn.has-label,
+.status-chip {
+  background: var(--st-soft);
+  color: var(--st-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st-c) 30%, transparent);
 }
 
 .status-btn {
-  transition: background var(--d-fast), box-shadow var(--d-fast), opacity var(--d-fast);
+  transition: background var(--d-fast), box-shadow var(--d-fast), opacity var(--d-fast), transform var(--d-fast);
 }
 
 .status-btn:hover {
-  background: rgba(17, 17, 26, 0.06);
+  filter: brightness(0.97);
 }
 
 .status-btn.is-empty {
+  background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--hairline-strong);
   color: var(--ink-3);
   font-size: 11px;
+  font-weight: 500;
+  opacity: 0.78;
 }
 
-@media (hover: hover) {
-  .status-btn.is-empty {
-    opacity: 0;
-  }
-  .place-card:hover .status-btn.is-empty,
-  .house-row:hover .status-btn.is-empty,
-  .area-cluster-head:hover .status-btn.is-empty,
-  .status-btn.is-empty:focus-visible {
-    opacity: 1;
-  }
+.status-btn.is-empty:hover {
+  opacity: 1;
+  color: var(--ink-1);
+  background: var(--canvas);
 }
 
-/* 已排除：整体灰化 */
-.place-card.st-no,
-.house-row.st-no,
-.area-cluster.st-no {
-  opacity: 0.55;
+/* 房源渠道来源标签（📕 小红书 / 🐧 司内租房群 / 🫛 豆瓣等） */
+.source-pill {
+  --src-c: var(--ink-2);
+  --src-ink: var(--ink-1);
+  --src-soft: var(--canvas-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  height: 22px;
+  padding: 0 7.5px;
+  border-radius: 6px;
+  background: var(--src-soft);
+  color: var(--src-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--src-c) 24%, transparent);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: filter var(--d-fast), transform var(--d-fast);
 }
 
-.place-card.st-no:hover,
-.house-row.st-no:hover,
-.area-cluster.st-no:hover {
-  opacity: 0.85;
+.source-pill .i {
+  font-size: 12px;
+}
+
+.source-pill.is-link:hover {
+  filter: brightness(0.95);
+  transform: translateY(-0.5px);
+}
+
+/* 看房状态一键选择浮层菜单 */
+.status-popover {
+  position: fixed;
+  z-index: 420;
+  width: 244px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.96);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  box-shadow: var(--e-3);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: pop-in 140ms var(--ease);
+}
+
+.sp-head {
+  padding: 4px 9px 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.sp-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 9px;
+  text-align: left;
+  transition: background var(--d-fast);
+}
+
+.sp-item:hover {
+  background: var(--canvas);
+}
+
+.sp-item.active {
+  background: var(--st-soft);
+}
+
+.sp-icon .i {
+  font-size: 16px;
+}
+
+.sp-texts {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sp-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-1);
+}
+
+.sp-item.active .sp-title {
+  color: var(--st-ink);
+}
+
+.sp-desc {
+  font-size: 11px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-check {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--st-ink);
+}
+
+.sp-clear {
+  margin-top: 3px;
+  padding: 6px 9px;
+  border-top: 0.5px solid var(--hairline);
+  border-radius: 0 0 8px 8px;
+  font-size: 12px;
+  color: var(--ink-3);
+  text-align: center;
+  transition: color var(--d-fast), background var(--d-fast);
+}
+
+.sp-clear:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+/* 已淘汰 / 已租出：柔和石板灰区分，清晰可读、绝不凭空消失 */
+.place-card.st-muted,
+.house-row.st-muted,
+.area-cluster.st-muted {
+  opacity: 0.72;
+  background: #f8f9fa;
+}
+
+.place-card.st-muted:hover,
+.house-row.st-muted:hover,
+.area-cluster.st-muted:hover {
+  opacity: 0.96;
 }
 
 .excluded-fold {
@@ -2035,71 +2173,9 @@ body.is-resizing {
   font-variant-numeric: tabular-nums;
 }
 
-/* —— 附近 800m（独立卡片只在选中时出现，分组框头常驻） —— */
-.place-card:not(.selected) .pc-nearby {
-  display: none;
-}
-
-.pc-nearby {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: auto;
-  min-width: 0;
-}
-
-.nearby-label {
-  font-size: 11.5px;
-  color: var(--ink-3);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.nearby-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  min-width: 0;
-}
-
-.nearby-chip {
-  --chip: var(--ink-2);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 999px;
-  font-size: 12px;
-  color: var(--ink-2);
-  background: var(--canvas);
-  transition: background var(--d-fast) var(--ease), color var(--d-fast) var(--ease), box-shadow var(--d-fast);
-  white-space: nowrap;
-}
-
-.nearby-chip .i {
-  font-size: 13.5px;
-}
-
-.nearby-chip:hover {
-  background: var(--canvas-2);
-  color: var(--ink-1);
-}
-
-.nearby-chip.active {
-  background: color-mix(in srgb, var(--chip) 12%, white);
-  color: var(--chip);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--chip) 35%, transparent);
-  font-weight: 500;
-}
-
-.nearby-chip .chip-count {
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-
 /* —— 卡片底部操作 —— */
 .pc-footer {
+  margin-top: auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2982,57 +3058,6 @@ body.is-resizing {
   transform: scale(1.18);
 }
 
-/* 周边配套：纯净裸 Emoji 标记 */
-.nearby-poi-tag {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  cursor: pointer;
-  animation: pop-in 220ms var(--ease) both;
-}
-
-.nearby-glyph {
-  width: 17px;
-  height: 17px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  filter: drop-shadow(0 0 1.2px #fff) drop-shadow(0 1px 2px rgba(17, 17, 26, 0.2));
-  transition: transform var(--d-fast) var(--ease);
-}
-
-.nearby-glyph .i {
-  font-size: 15px;
-}
-
-.nearby-caption {
-  position: absolute;
-  left: 21px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: none;
-  align-items: baseline;
-  gap: 4px;
-  white-space: nowrap;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-1);
-}
-
-.nearby-caption .halo-sub-text {
-  color: var(--ink-3);
-  font-size: 10.5px;
-}
-
-.nearby-poi-tag:hover .nearby-glyph {
-  transform: scale(1.12);
-}
-
-.nearby-poi-tag:hover .nearby-caption,
-.zoom-nearby-detail .nearby-caption {
-  display: inline-flex;
-}
-
 /* 范围圈标签 */
 .circle-radius-tag {
   display: inline-flex;
@@ -3435,6 +3460,154 @@ dialog.modal.is-closing::backdrop {
 
 .spot-cat-group {
   animation: card-in 180ms var(--ease);
+}
+
+.form-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inline-magic-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 23px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background var(--d-fast);
+}
+
+.inline-magic-btn:hover {
+  background: rgba(47, 107, 255, 0.17);
+}
+
+/* 弹窗内智能位置候选与小区切换 */
+.modal-poi-picker {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mpp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mpp-label {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.mpp-change-btn {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--accent);
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+
+.mpp-change-btn:hover {
+  background: var(--accent-soft);
+}
+
+.mpp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.mpp-chips:empty {
+  display: none;
+}
+
+.mpp-chip {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--e-1);
+  font-size: 12px;
+  color: var(--ink-2);
+  transition: background var(--d-fast), color var(--d-fast), box-shadow var(--d-fast);
+}
+
+.mpp-chip:hover {
+  color: var(--ink-1);
+}
+
+.mpp-chip.active {
+  background: var(--ink-1);
+  color: #fff;
+  font-weight: 600;
+}
+
+.mpp-chip.is-saved.active {
+  background: var(--kind-area);
+}
+
+.mpp-search {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mpp-search input {
+  background: var(--surface) !important;
+  box-shadow: var(--e-1) !important;
+  padding: 7px 10px !important;
+  font-size: 12.5px !important;
+}
+
+.mpp-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 148px;
+  overflow-y: auto;
+}
+
+.mpp-res-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--surface);
+  text-align: left;
+  font-size: 12px;
+}
+
+.mpp-res-row:hover {
+  background: var(--accent-soft);
+}
+
+.mpp-res-row strong {
+  font-weight: 600;
+  color: var(--ink-1);
+  white-space: nowrap;
+}
+
+.mpp-res-row span {
+  font-size: 11px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .spot-cat-selector {
@@ -4279,17 +4452,8 @@ body:not(.is-readonly) .visitor-only {
     font-size: 17px;
   }
 
-  .nearby-chip {
-    height: 32px;
-    padding: 0 10px;
-  }
-
   .card-link-btn {
     height: 32px;
-  }
-
-  .nearby-label {
-    display: none;
   }
 
   /* 弹窗变为底部 Sheet */

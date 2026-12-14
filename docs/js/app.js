@@ -3,8 +3,9 @@ import {
   saveStore,
   triggerStaticBuild,
   uploadCompressedImage,
+  parseListingInput,
+  fetchProxiedRemoteImageBlob,
   searchRealPlaces,
-  searchAroundRealPois,
   calculateRealCommute,
   fetchPlaceBoundary
 } from './api.js';
@@ -15,6 +16,10 @@ import {
   SPOT_CATEGORY_LIST,
   inferSpotCategory,
   getSpotCategoryMeta,
+  HOUSE_SOURCES,
+  HOUSE_SOURCE_LIST,
+  inferHouseSource,
+  getHouseSourceMeta,
   groupCommunityPlaces,
   cleanDisplayTitle,
   ebikeMinutes,
@@ -34,8 +39,10 @@ import {
   rentRangeOf,
   compactRentText,
   PLACE_STATUS,
+  STATUS_LIST,
   STATUS_CYCLE,
   placeStatus,
+  isMutedStatus,
   groupStatus,
   livePriced,
   commonTitlePrefix
@@ -46,8 +53,8 @@ const DEFAULT_ZOOM = 12.5;
 const DEFAULT_FEISHU_URL = 'https://my.feishu.cn/docx/Ls88dzPstoD33Cx5H8kc1pMEnzc';
 const SZ_BOUNDS = { minLng: 113.6, maxLng: 114.8, minLat: 22.35, maxLat: 22.95 };
 
-// 排序 / 通勤口径 / 已排除折叠：仅存浏览器本地，线上只读站同样记得
-const LS_KEYS = { sort: 'fh.sortKey', mode: 'fh.commuteMode', showExcluded: 'fh.showExcluded' };
+// 排序 / 通勤口径 / 已淘汰分组展开态（默认展开，避免把区域标灰后突然从列表消失）
+const LS_KEYS = { sort: 'fh.sortKey', mode: 'fh.commuteMode', showExcluded: 'fh.showArchived' };
 function lsGet(key, fallback = null) {
   try {
     return localStorage.getItem(key) ?? fallback;
@@ -61,14 +68,6 @@ function lsSet(key, value) {
   } catch {}
 }
 
-const NEARBY_TYPES = [
-  { key: 'subway', label: '地铁', kw: '地铁站', types: '150500', icon: 'i-metro', color: '#2F6BFF' },
-  { key: 'mall', label: '超市', kw: '超市|盒马|山姆|沃尔玛|华润万家', types: '060400|060100', icon: 'i-cart', color: '#0E9F6E' },
-  { key: 'market', label: '菜场', kw: '菜市场|生鲜|钱大妈', types: '', icon: 'i-leaf', color: '#16A34A' },
-  { key: 'gym', label: '健身', kw: '健身房|游泳馆|运动', types: '', icon: 'i-dumbbell', color: '#7C3AED' },
-  { key: 'park', label: '公园', kw: '公园|绿道', types: '110101', icon: 'i-tree', color: '#15803D' }
-];
-
 const state = {
   readonly: false,
   storeLocked: false,
@@ -77,7 +76,7 @@ const state = {
   feishuLoadedOnce: false,
   sortKey: ['recent', 'commute', 'price', 'near'].includes(lsGet(LS_KEYS.sort)) ? lsGet(LS_KEYS.sort) : 'recent',
   commuteMode: COMMUTE_MODES[lsGet(LS_KEYS.mode)] ? lsGet(LS_KEYS.mode) : 'ebike',
-  showExcluded: lsGet(LS_KEYS.showExcluded) === '1',
+  showExcluded: lsGet(LS_KEYS.showExcluded, '1') !== '0',
   openRows: new Set(),
   store: {
     settings: {
@@ -104,12 +103,16 @@ const state = {
   filterKind: 'all',
   spotCategoryFilter: 'all',
   spotCatTouched: false,
+  sourceTouched: false,
+  modalSource: '',
+  modalStatus: '',
+  modalCandidates: [],
+  smartPresetSource: '',
+  statusMenuTargetId: '',
   selectedId: null,
   selectedClusterId: null,
   collapsedClusters: new Set(),
   hoverId: null,
-  activeNearbyKey: null,
-  nearbyCount: 0,
   activeRoute: null,
   pendingCommute: new Set(),
   myLocation: null,
@@ -570,12 +573,6 @@ async function initMap() {
         if (!state.readonly) openAddModal(poi);
       },
       onPopupAddPlace: (poi) => !state.readonly && openAddModal(poi),
-      onNearbyPoiClick: (poi) => {
-        if (state.readonly) return;
-        const nkey = state.activeNearbyKey?.split('_').pop() || '';
-        const catHint = { subway: 'metro', mall: 'mall', market: 'mall', gym: 'park', park: 'park' }[nkey] || null;
-        openAddModal(poi, 'spot', catHint);
-      },
       onMapPicked: (picked) => !state.readonly && handleMapPicked(picked)
     });
   }
@@ -742,17 +739,88 @@ function navUrlFor(p) {
   }&coordinate=gaode&callnative=1`;
 }
 
-function statusBtnHtml(p) {
+function statusBtnHtml(p, { compact = false } = {}) {
   const st = placeStatus(p);
   const meta = PLACE_STATUS[st];
+  const mutedCls = isMutedStatus(st) ? 'is-muted' : '';
+  const vars = meta ? `style="--st-c:${meta.color};--st-ink:${meta.ink};--st-soft:${meta.soft}"` : '';
+  const text = meta ? (compact ? meta.short : meta.label) : '';
   if (state.readonly) {
-    return st ? `<span class="status-chip st-${st}" title="看房状态：${meta.label}">${icon(meta.icon)}</span>` : '';
+    return meta
+      ? `<span class="status-chip st-${st} ${mutedCls}" ${vars} title="看房状态：${escapeHtml(meta.label)}">${icon(meta.icon)}<span>${escapeHtml(
+          text
+        )}</span></span>`
+      : '';
   }
-  const next = STATUS_CYCLE[(STATUS_CYCLE.indexOf(st) + 1) % STATUS_CYCLE.length];
-  const title = `看房状态：${meta ? meta.label : '未标记'}（点一下切换为「${next ? PLACE_STATUS[next].label : '未标记'}」）`;
-  return `<button type="button" class="status-btn ${st ? `st-${st}` : 'is-empty'}" data-action="cycle-status" data-id="${escapeHtml(
+  const title = meta ? `看房状态：${meta.label}（点击切换状态）` : '点击选择看房进度标记';
+  return `<button type="button" class="status-btn ${st ? `st-${st} has-label ${mutedCls}` : 'is-empty'}" ${vars} data-action="open-status-menu" data-id="${escapeHtml(
     p.id
-  )}" title="${title}" aria-label="${title}">${st ? icon(meta.icon) : '<span class="status-empty">标记</span>'}</button>`;
+  )}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}">${
+    meta ? `${icon(meta.icon)}<span class="status-label">${escapeHtml(text)}</span>` : '<span class="status-empty">标记 ▾</span>'
+  }</button>`;
+}
+
+function sourceBadgeHtml(p, { link = '', compact = false } = {}) {
+  const meta = getHouseSourceMeta(p);
+  if (!meta) return '';
+  const vars = `--src-c:${meta.color};--src-ink:${meta.ink};--src-soft:${meta.soft}`;
+  const label = compact ? meta.short : meta.label;
+  if (link) {
+    return `<a class="source-pill is-link" style="${vars}" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" title="打开${escapeHtml(
+      meta.label
+    )}原帖">${icon(meta.icon)}<span>${escapeHtml(label)}</span></a>`;
+  }
+  return `<span class="source-pill" style="${vars}" title="房源来源：${escapeHtml(meta.label)}">${icon(meta.icon)}<span>${escapeHtml(label)}</span></span>`;
+}
+
+function closeStatusPopover() {
+  state.statusMenuTargetId = '';
+  $('statusPopover')?.classList.add('hidden');
+}
+
+function openStatusPopover(anchorEl, placeId) {
+  if (state.readonly) return;
+  const place = findPlace(placeId);
+  const pop = $('statusPopover');
+  if (!place || !pop || !anchorEl) return;
+
+  if (!pop.classList.contains('hidden') && state.statusMenuTargetId === placeId) {
+    closeStatusPopover();
+    return;
+  }
+  state.statusMenuTargetId = placeId;
+  const cur = placeStatus(place);
+
+  pop.innerHTML = `
+    <div class="sp-head">看房进度标记</div>
+    ${STATUS_LIST.map((s) => {
+      const active = cur === s.key;
+      return `<button type="button" class="sp-item ${active ? 'active' : ''}" role="menuitem" data-status-pick="${s.key}" style="--st-c:${s.color};--st-ink:${s.ink};--st-soft:${s.soft}">
+        <span class="sp-icon">${icon(s.icon)}</span>
+        <span class="sp-texts">
+          <span class="sp-title">${escapeHtml(s.label)}</span>
+          <span class="sp-desc">${escapeHtml(s.desc)}</span>
+        </span>
+        ${active ? '<span class="sp-check">✓</span>' : ''}
+      </button>`;
+    }).join('')}
+    ${
+      cur
+        ? `<button type="button" class="sp-clear" role="menuitem" data-status-pick="">✕ 清除标记</button>`
+        : ''
+    }`;
+
+  pop.classList.remove('hidden');
+  const rect = anchorEl.getBoundingClientRect();
+  const pw = pop.offsetWidth || 236;
+  const ph = pop.offsetHeight || 290;
+  let left = Math.min(window.innerWidth - pw - 10, Math.max(10, rect.right - pw));
+  let top = rect.bottom + 6;
+  if (top + ph > window.innerHeight - 10 && rect.top - ph - 6 > 10) {
+    top = rect.top - ph - 6;
+  }
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
 }
 
 function renderCommute(p) {
@@ -800,16 +868,6 @@ function renderCommute(p) {
       ${seg({ mode: 'ebike', iconId: 'i-scooter', title: '小电驴', min: ebikeMin, sub: `按${EBIKE_SPEED_KMH}km/h`, action: 'draw-bike', routeMode: 'cycling' })}
       ${seg({ mode: 'transit', iconId: 'i-metro', title: '地铁/公交', min: transitMin, sub: transit?.summary || '', action: 'draw-transit', routeMode: 'transit' })}
     </div>`;
-}
-
-function renderNearbyChips(p) {
-  const id = escapeHtml(p.id);
-  return NEARBY_TYPES.map((nt) => {
-    const active = state.activeNearbyKey === `${p.id}_${nt.key}`;
-    return `<button type="button" class="nearby-chip ${active ? 'active' : ''}" style="--chip:${safeColor(nt.color)}"
-      data-action="show-nearby" data-id="${id}" data-nkey="${nt.key}" title="附近 800 米的${nt.label}">
-      ${icon(nt.icon)}${nt.label}${active && state.nearbyCount ? `<span class="chip-count"> ${state.nearbyCount}</span>` : ''}</button>`;
-  }).join('');
 }
 
 function renderGallery(p, max = 4) {
@@ -872,15 +930,20 @@ function renderCard(p, i, ctx = {}) {
   if (conf === 'estimate') metaBits.push(`<span class="pc-estimate" title="未找到精确地块轮廓，图上为按面积估算的范围">${icon('i-dashed')}范围为估算</span>`);
   const toMe = distanceToMeHtml(p);
   if (toMe) metaBits.push(toMe);
+  const link = safeUrl(p.link) || firstUrlIn(p.notes);
+  const srcMeta = getHouseSourceMeta(p);
+  if (p.kind === 'house' && srcMeta && !link) {
+    metaBits.splice(1, 0, sourceBadgeHtml(p));
+  }
   const metaHtml = metaBits.join('<span class="pc-sep">·</span>');
 
-  const link = safeUrl(p.link) || firstUrlIn(p.notes);
   const { main: priceMain, note: priceNote } = priceParts(p.price);
   const notesHtml = renderNotesHtml(p.notes);
   const spotStyleVars = isSpot ? `;--kind:${meta.color};--kind-ink:${meta.ink};--kind-soft:${meta.soft}` : '';
+  const mutedCls = isMutedStatus(st) ? 'st-muted' : '';
 
   return `
-    <article class="place-card kind-${escapeHtml(p.kind || 'area')} ${isSelected ? 'selected' : ''} ${st ? `st-${st}` : ''} ${
+    <article class="place-card kind-${escapeHtml(p.kind || 'area')} ${isSelected ? 'selected' : ''} ${st ? `st-${st}` : ''} ${mutedCls} ${
     state.hoverId === p.id ? 'is-hover' : ''
   } ${state.listAnimated ? 'no-anim' : ''}" data-place-id="${id}" style="--i:${Math.min(i, 12)}${spotStyleVars}" tabindex="0">
       <div class="pc-top">
@@ -898,17 +961,15 @@ function renderCard(p, i, ctx = {}) {
       ${renderCommute(p)}
       ${notesHtml ? `<div class="pc-notes">${notesHtml}</div>` : ''}
       ${renderGallery(p)}
-      ${
-        !isSpot
-          ? `<div class="pc-nearby">
-        <span class="nearby-label">附近 800m</span>
-        <div class="nearby-chips">${renderNearbyChips(p)}</div>
-      </div>`
-          : ''
-      }
       <div class="pc-footer">
         <div class="pc-footer-group">
-          ${link ? `<a class="card-link-btn" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${icon('i-link')}房源帖</a>` : ''}
+          ${
+            link
+              ? srcMeta
+                ? sourceBadgeHtml(p, { link })
+                : `<a class="card-link-btn" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${icon('i-link')}房源帖</a>`
+              : ''
+          }
           <a class="card-link-btn" href="${escapeHtml(navUrlFor(p))}" target="_blank" rel="noopener" title="用高德地图导航过去">${icon('i-navigate')}导航</a>
           ${
             !state.readonly && p.kind === 'area'
@@ -982,7 +1043,13 @@ function renderHouseRow(h, { area, houses, sharedPlace }) {
         ${renderGallery(h, 8)}
         <div class="pc-footer">
           <div class="pc-footer-group">
-            ${link ? `<a class="card-link-btn" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${icon('i-link')}房源帖</a>` : ''}
+            ${
+              link
+                ? getHouseSourceMeta(h)
+                  ? sourceBadgeHtml(h, { link })
+                  : `<a class="card-link-btn" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${icon('i-link')}房源帖</a>`
+                : sourceBadgeHtml(h)
+            }
             <a class="card-link-btn" href="${escapeHtml(navUrlFor(h))}" target="_blank" rel="noopener">${icon('i-navigate')}导航</a>
           </div>
           ${ownerActionsHtml(id)}
@@ -992,8 +1059,11 @@ function renderHouseRow(h, { area, houses, sharedPlace }) {
     ? `<div class="hr-note">${notesHtml}</div>`
     : '';
 
+  const rowSrcBadge = !open ? sourceBadgeHtml(h, { link, compact: true }) : '';
+  const rowMutedCls = isMutedStatus(st) ? 'st-muted' : '';
+
   return `
-    <article class="house-row ${open ? 'is-open' : ''} ${selected ? 'selected' : ''} ${st ? `st-${st}` : ''} ${
+    <article class="house-row ${open ? 'is-open' : ''} ${selected ? 'selected' : ''} ${st ? `st-${st}` : ''} ${rowMutedCls} ${
     state.hoverId === h.id ? 'is-hover' : ''
   }" data-place-id="${id}" tabindex="0">
       <div class="hr-main" data-action="toggle-row" data-id="${id}" title="${escapeHtml(cleanDisplayTitle(h.name))}">
@@ -1002,8 +1072,8 @@ function renderHouseRow(h, { area, houses, sharedPlace }) {
         ${ownCommute}
         ${thumbs}
         <span class="hr-tail">
-          ${statusBtnHtml(h)}
-          ${link && !open ? `<a class="card-link-btn icon-only" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" title="打开房源帖">${icon('i-link')}</a>` : ''}
+          ${rowSrcBadge || (link && !open ? `<a class="card-link-btn icon-only" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" title="打开房源帖">${icon('i-link')}</a>` : '')}
+          ${statusBtnHtml(h, { compact: true })}
           <span class="hr-chevron" aria-hidden="true">${open ? '▴' : '▾'}</span>
         </span>
       </div>
@@ -1125,10 +1195,10 @@ function renderClusterSection({ clusterId, title, area, houses }) {
   const toMe = distanceToMeHtml(sharedPlace);
   const imgCount = clusterImages(area, houses).length;
 
-  // 组内按租金从低到高，已排除的沉底
+  // 组内按租金从低到高，已淘汰/已租出的沉底
   const sortedHouses = [...houses].sort((a, b) => {
-    const na = placeStatus(a) === 'no';
-    const nb = placeStatus(b) === 'no';
+    const na = isMutedStatus(placeStatus(a));
+    const nb = isMutedStatus(placeStatus(b));
     if (na !== nb) return na ? 1 : -1;
     const pa = rentBounds(a.price)?.[0];
     const pb = rentBounds(b.price)?.[0];
@@ -1159,7 +1229,7 @@ function renderClusterSection({ clusterId, title, area, houses }) {
 
   return `
     <section class="area-cluster ${isActive ? 'is-cluster-active' : ''} ${isHover ? 'is-hover' : ''} ${collapsed ? 'is-collapsed' : ''} ${
-    gStatus === 'no' ? 'st-no' : ''
+    isMutedStatus(gStatus) ? 'st-muted' : ''
   }" data-cluster-id="${cid}">
       <header class="area-cluster-head" data-action="focus-cluster" data-cluster-id="${cid}" title="点击在地图定位该小区">
         <div class="ac-title-wrap">
@@ -1193,10 +1263,6 @@ function renderClusterSection({ clusterId, title, area, houses }) {
           ? ''
           : `<div class="ac-shared">
         ${renderCommute(sharedPlace)}
-        <div class="pc-nearby">
-          <span class="nearby-label">附近 800m</span>
-          <div class="nearby-chips">${renderNearbyChips(sharedPlace)}</div>
-        </div>
       </div>
       ${areaExtra}
       <div class="house-rows">${sortedHouses.map((h) => renderHouseRow(h, { area, houses, sharedPlace })).join('')}</div>`
@@ -1268,7 +1334,7 @@ function nearestInfo() {
   if (!state.myLocation || !inShenzhen(state.myLocation.lng, state.myLocation.lat)) return null;
   let best = null;
   for (const p of state.store.places) {
-    if (p.kind === 'spot' || placeStatus(p) === 'no') continue;
+    if (p.kind === 'spot' || isMutedStatus(placeStatus(p))) continue;
     const d = distanceMeters(state.myLocation.lng, state.myLocation.lat, p.lng, p.lat);
     if (!best || d < best.d) best = { d, p };
   }
@@ -1370,13 +1436,15 @@ function renderPlaceList() {
   }
 
   sortBlocks(blocks);
-  const active = blocks.filter((b) => b.status !== 'no');
-  const excluded = blocks.filter((b) => b.status === 'no');
+  const active = blocks.filter((b) => !isMutedStatus(b.status));
+  const excluded = blocks.filter((b) => isMutedStatus(b.status));
   let html = renderBlocks(active);
   if (excluded.length) {
     html += `<div class="excluded-fold ${state.showExcluded ? 'is-open' : ''}">
       <button type="button" class="excluded-toggle" data-action="toggle-excluded">
-        ${icon(PLACE_STATUS.no.icon)}已排除 ${excluded.length} 个<span class="excluded-caret">${state.showExcluded ? '收起 ▴' : '展开 ▾'}</span>
+        ${icon(PLACE_STATUS.no.icon)}已淘汰 / 已租出 ${excluded.length} 个<span class="excluded-caret">${
+      state.showExcluded ? '收起 ▴' : '展开查看 ▾'
+    }</span>
       </button>
     </div>`;
     if (state.showExcluded) html += renderBlocks(excluded);
@@ -1385,23 +1453,8 @@ function renderPlaceList() {
   state.listAnimated = true;
 }
 
-// 只同步「附近配套 / 路线」按钮的激活态，避免整表重绘导致缩略图闪烁
+// 只同步「路线」按钮的激活态，避免整表重绘导致缩略图闪烁
 function syncOverlayStates() {
-  document.querySelectorAll('.nearby-chip[data-nkey]').forEach((chip) => {
-    const active = state.activeNearbyKey === `${chip.dataset.id}_${chip.dataset.nkey}`;
-    chip.classList.toggle('active', active);
-    let cnt = chip.querySelector('.chip-count');
-    if (active && state.nearbyCount) {
-      if (!cnt) {
-        cnt = document.createElement('span');
-        cnt.className = 'chip-count';
-        chip.appendChild(cnt);
-      }
-      cnt.textContent = ` ${state.nearbyCount}`;
-    } else {
-      cnt?.remove();
-    }
-  });
   document.querySelectorAll('.cm-seg[data-route]').forEach((seg) => seg.classList.toggle('is-active', state.activeRoute === seg.dataset.route));
 }
 
@@ -1433,11 +1486,10 @@ function groupMemberIds(id) {
   return ids;
 }
 
-// 切换到别的地点时，清掉上一个地点留在地图上的周边圈 / 路线
+// 切换到别的地点时，清掉上一个地点留在地图上的路线
 function dropForeignOverlays(memberIds) {
-  const nearOwner = state.activeNearbyKey ? state.activeNearbyKey.slice(0, state.activeNearbyKey.lastIndexOf('_')) : null;
   const routeOwner = state.activeRoute ? state.activeRoute.split(':')[0] : null;
-  if ((nearOwner && !memberIds.has(nearOwner)) || (routeOwner && !memberIds.has(routeOwner))) clearTemporaryMapLayers();
+  if (routeOwner && !memberIds.has(routeOwner)) clearTemporaryMapLayers();
 }
 
 function clearSelection() {
@@ -1767,6 +1819,223 @@ function setSpotCategoryRadio(catKey) {
   });
 }
 
+function ensureHouseSourceSelectorRendered() {
+  const wrap = $('houseSourceSelector');
+  if (wrap && wrap.childElementCount === 0) {
+    wrap.innerHTML = HOUSE_SOURCE_LIST.map(
+      (s) => `
+      <button type="button" class="spot-cat-chip" data-src="${s.key}" style="--cat:${s.color};--cat-ink:${s.ink};--cat-soft:${s.soft}">
+        ${icon(s.icon)}<span>${escapeHtml(s.label)}</span>
+      </button>`
+    ).join('');
+  }
+  const presetWrap = $('smartSourcePreset');
+  if (presetWrap && presetWrap.childElementCount === 0) {
+    presetWrap.innerHTML = [
+      `<button type="button" class="spot-cat-chip active" data-preset-src="">✨ 自动识别</button>`,
+      ...HOUSE_SOURCE_LIST.slice(0, 5).map(
+        (s) => `
+        <button type="button" class="spot-cat-chip" data-preset-src="${s.key}" style="--cat:${s.color};--cat-ink:${s.ink};--cat-soft:${s.soft}">
+          ${icon(s.icon)}<span>${escapeHtml(s.label)}</span>
+        </button>`
+      )
+    ].join('');
+  }
+}
+
+function setHouseSourceValue(srcKey = '') {
+  ensureHouseSourceSelectorRendered();
+  state.modalSource = HOUSE_SOURCES[srcKey] ? srcKey : '';
+  document.querySelectorAll('#houseSourceSelector .spot-cat-chip').forEach((chip) => {
+    chip.classList.toggle('active', chip.dataset.src === state.modalSource);
+  });
+}
+
+function ensureModalStatusSelectorRendered() {
+  const wrap = $('modalStatusSelector');
+  if (!wrap || wrap.childElementCount > 0) return;
+  wrap.innerHTML = STATUS_LIST.map(
+    (s) => `
+    <button type="button" class="spot-cat-chip" data-st="${s.key}" title="${escapeHtml(s.desc)}" style="--cat:${s.color};--cat-ink:${s.ink};--cat-soft:${s.soft}">
+      ${icon(s.icon)}<span>${escapeHtml(s.label)}</span>
+    </button>`
+  ).join('');
+}
+
+function setModalStatusValue(stKey = '') {
+  ensureModalStatusSelectorRendered();
+  state.modalStatus = PLACE_STATUS[stKey] ? stKey : '';
+  document.querySelectorAll('#modalStatusSelector .spot-cat-chip').forEach((chip) => {
+    chip.classList.toggle('active', chip.dataset.st === state.modalStatus);
+  });
+}
+
+function applyModalLocationCandidate(cand) {
+  if (!cand || !Number.isFinite(Number(cand.lng)) || !Number.isFinite(Number(cand.lat))) return;
+  $('placeLng').value = String(cand.lng);
+  $('placeLat').value = String(cand.lat);
+  $('placeAreaId').value = cand.areaId || '';
+  const addr = [cand.district, cand.address].filter(Boolean).join(' ').trim();
+  $('placeAddress').value = addr;
+  $('placeAddrHint').textContent = cand.isExistingArea
+    ? `已关联小区：${cand.name}（自动合并地块与通勤）`
+    : addr
+    ? `真实位置：${cand.name} · ${addr}`
+    : `定位：${cand.name}`;
+  mapEngine?.showSinglePreviewPin({ name: cand.name, lng: cand.lng, lat: cand.lat });
+  mapEngine?.panTo(cand.lng, cand.lat, 15.2);
+}
+
+function renderModalPoiCandidates(candidates = [], selectedIdx = 0) {
+  const wrap = $('modalPoiPicker');
+  const chipsEl = $('modalPoiChips');
+  const labelEl = $('modalPoiPickerLabel');
+  const searchWrap = $('modalLocSearchWrap');
+  if (!wrap || !chipsEl) return;
+
+  state.modalCandidates = candidates;
+  if (!candidates.length) {
+    labelEl.textContent = '⚠️ 帖子里未提到具体小区名，请搜一下小区定位：';
+    chipsEl.innerHTML = '';
+    searchWrap.classList.remove('hidden');
+    wrap.classList.remove('hidden');
+    return;
+  }
+
+  labelEl.textContent = '📍 自动识别位置（点选可切换小区）：';
+  chipsEl.innerHTML = candidates
+    .map(
+      (c, i) => `
+      <button type="button" class="mpp-chip ${i === selectedIdx ? 'active' : ''} ${c.isExistingArea ? 'is-saved' : ''}" data-cand-idx="${i}">
+        ${c.isExistingArea ? '🏘️ ' : ''}${escapeHtml(c.name)}${c.isExistingArea ? ' · 已有小区' : ''}
+      </button>`
+    )
+    .join('');
+  searchWrap.classList.add('hidden');
+  wrap.classList.remove('hidden');
+}
+
+async function importRemoteXhsImages(urls = []) {
+  const list = (urls || []).slice(0, 6);
+  if (!list.length) return;
+  const slots = MAX_IMAGES_PER_PLACE - (state.modalImages.length + state.uploadingCount);
+  const targets = list.slice(0, Math.max(0, slots));
+  if (!targets.length) return;
+
+  state.uploadingCount += targets.length;
+  renderModalImages();
+  let rawSum = 0;
+  let outSum = 0;
+  let okCount = 0;
+  for (const remoteUrl of targets) {
+    try {
+      const blob = await fetchProxiedRemoteImageBlob(remoteUrl);
+      const file = new File([blob], 'xhs.jpg', { type: blob.type || 'image/jpeg' });
+      const { dataUrl, rawBytes, outBytes } = await compressImageFileToDataUrl(file);
+      const res = await uploadCompressedImage(dataUrl);
+      if (res?.filename && !state.modalImages.includes(res.filename)) {
+        state.modalImages.push(res.filename);
+      }
+      rawSum += rawBytes;
+      outSum += res?.sizeBytes || outBytes;
+      okCount += 1;
+    } catch {
+      // 个别外链图失效时静默跳过，不打断填表
+    } finally {
+      state.uploadingCount = Math.max(0, state.uploadingCount - 1);
+      renderModalImages();
+    }
+  }
+  if (okCount > 0) {
+    state.lastUploadSummary = `已自动拉取原帖 ${okCount} 张实拍图 · ${formatBytes(rawSum)} → 压至 ${formatBytes(outSum)}`;
+    renderModalImages();
+  }
+}
+
+function looksLikeListingShareText(str = '') {
+  const s = String(str || '').trim();
+  if (!s) return false;
+  if (/https?:\/\/[^\s]+/i.test(s)) return true;
+  if (s.length >= 16 && /转租|整租|合租|直租|一室|一房|两房|单间|独卫|押[一二]|月租|管理费|\d{3,5}\s*(?:\/月|元\/月|一个月)/.test(s)) {
+    return true;
+  }
+  return false;
+}
+
+async function runSmartRecognize(rawText, { presetSource = '', intoOpenPlaceModal = false } = {}) {
+  const text = String(rawText || '').trim();
+  if (!text) {
+    showToast('请先粘贴小红书链接/口令或群招租消息');
+    return;
+  }
+  const ref = getSearchReference();
+  showToast('正在自动识别房源信息…', { duration: 2200 });
+
+  const parsed = await parseListingInput(text, { refLng: ref.lng, refLat: ref.lat });
+  const finalSource = presetSource || parsed.source || '';
+
+  if (intoOpenPlaceModal && $('placeModal')?.open) {
+    if (parsed.link) $('placeLink').value = parsed.link;
+    if (parsed.price) $('placePrice').value = parsed.price;
+    if (parsed.notes) {
+      const curNotes = $('placeNotes').value.trim();
+      $('placeNotes').value = curNotes ? `${curNotes}\n${parsed.notes}` : parsed.notes;
+    }
+    const curName = $('placeName').value.trim();
+    const parentArea = $('placeAreaId').value ? findPlace($('placeAreaId').value) : null;
+    if (parsed.title && (!curName || (parentArea && curName === cleanDisplayTitle(parentArea.name)))) {
+      $('placeName').value = parsed.title;
+    }
+    if (finalSource) {
+      state.sourceTouched = true;
+      setHouseSourceValue(finalSource);
+    }
+    if (!Number.isFinite(Number($('placeLng').value)) || !$('placeLng').value) {
+      renderModalPoiCandidates(parsed.candidates || [], 0);
+      if (parsed.candidates?.[0]) applyModalLocationCandidate(parsed.candidates[0]);
+    }
+    if (parsed.remoteImages?.length) importRemoteXhsImages(parsed.remoteImages);
+    showToast('已自动提取房源信息填入表单', { type: 'success' });
+    return;
+  }
+
+  closeModal('smartImportModal');
+  const firstCand = parsed.candidates?.[0] || null;
+  state.spotCatTouched = false;
+  state.sourceTouched = Boolean(finalSource);
+  $('placeModalTitle').textContent = '✨ 已识别房源 · 确认后保存';
+  $('placeId').value = '';
+  $('placeAreaId').value = firstCand?.areaId || '';
+  $('placeLng').value = firstCand ? String(firstCand.lng) : '';
+  $('placeLat').value = firstCand ? String(firstCand.lat) : '';
+  $('placeAddress').value = firstCand ? [firstCand.district, firstCand.address].filter(Boolean).join(' ') : '';
+  $('placeAddrHint').textContent = '';
+  $('placeName').value = parsed.title || firstCand?.name || '';
+  $('placePrice').value = parsed.price || '';
+  $('placeLink').value = parsed.link || '';
+  $('placeNotes').value = parsed.notes || '';
+  state.modalImages = [];
+  state.uploadingCount = 0;
+  state.lastUploadSummary = '';
+  renderModalImages();
+
+  setKindRadio('house');
+  setHouseSourceValue(finalSource);
+  setModalStatusValue('todo');
+  renderModalPoiCandidates(parsed.candidates || [], 0);
+  if (firstCand) applyModalLocationCandidate(firstCand);
+
+  openModal('placeModal');
+  if (!firstCand) {
+    setTimeout(() => $('modalLocSearchInput')?.focus(), 120);
+  }
+  if (parsed.remoteImages?.length) {
+    importRemoteXhsImages(parsed.remoteImages);
+  } else if (parsed.loginBlocked && !parsed.title) {
+    showToast('已识别链接来源；该网页需登录无法直接读取正文，可把文字一并粘入备注', { duration: 4200 });
+  }
+}
+
 function setKindRadio(kind) {
   document.querySelectorAll('#kindSelector .kind-card').forEach((card) => {
     const match = card.dataset.kind === kind;
@@ -1775,11 +2044,20 @@ function setKindRadio(kind) {
     if (input) input.checked = match;
   });
   $('spotCategoryGroup')?.classList.toggle('hidden', kind !== 'spot');
+  $('houseSourceGroup')?.classList.toggle('hidden', kind !== 'house');
+  $('placeStatusGroup')?.classList.toggle('hidden', kind === 'spot');
 }
 
 function openAddModal(poi, forcedKind = null, forcedSpotCat = null, parentAreaId = '') {
   if (state.readonly) return;
   state.spotCatTouched = Boolean(forcedSpotCat);
+  state.sourceTouched = false;
+  state.modalCandidates = [];
+  $('modalPoiPicker')?.classList.add('hidden');
+  $('modalLocSearchWrap')?.classList.add('hidden');
+  $('modalLocResults').innerHTML = '';
+  $('modalLocSearchInput').value = '';
+
   const parentArea = parentAreaId ? findPlace(parentAreaId) : null;
   $('placeModalTitle').textContent = parentArea ? `在「${cleanDisplayTitle(parentArea.name)}」记一套房` : '添加到找房地图';
   $('placeId').value = '';
@@ -1803,6 +2081,8 @@ function openAddModal(poi, forcedKind = null, forcedSpotCat = null, parentAreaId
   renderModalImages();
   const inferredCat = forcedSpotCat || inferSpotCategory({ name: poi.name, type: poi.type, address: addr });
   setSpotCategoryRadio(inferredCat);
+  setHouseSourceValue('');
+  setModalStatusValue('');
   setKindRadio(forcedKind || guessDefaultKind(poi.name, poi.type));
   openModal('placeModal');
 }
@@ -1812,6 +2092,11 @@ function openEditModal(placeId) {
   const p = findPlace(placeId);
   if (!p) return;
   state.spotCatTouched = true;
+  state.sourceTouched = Boolean(p.source);
+  state.modalCandidates = [];
+  $('modalPoiPicker')?.classList.add('hidden');
+  $('modalLocSearchWrap')?.classList.add('hidden');
+
   $('placeModalTitle').textContent = '修改标记信息';
   $('placeId').value = p.id;
   $('placeAreaId').value = p.areaId || '';
@@ -1828,6 +2113,8 @@ function openEditModal(placeId) {
   state.lastUploadSummary = '';
   renderModalImages();
   setSpotCategoryRadio(inferSpotCategory(p));
+  setHouseSourceValue(inferHouseSource(p));
+  setModalStatusValue(placeStatus(p));
   setKindRadio(p.kind || 'area');
   openModal('placeModal');
 }
@@ -1898,48 +2185,6 @@ async function backfillMissingData() {
   if (changed || needCommute.length) refreshAll();
 }
 
-// ==================== 周边配套 ====================
-async function handleShowNearby(placeId, nearbyKey) {
-  const place = findPlace(placeId);
-  const meta = NEARBY_TYPES.find((x) => x.key === nearbyKey);
-  if (!place || !meta) return;
-
-  const token = `${placeId}_${nearbyKey}`;
-  if (state.activeNearbyKey === token) {
-    clearTemporaryMapLayers();
-    return;
-  }
-
-  // 选中该地点（若属于小区分组则保持整组选中）
-  const { placeToClusterId } = groupCommunityPlaces(state.store.places);
-  const inClusterBox = document.querySelector(`.area-cluster .nearby-chip[data-id="${CSS.escape(placeId)}"]`);
-  const cid = inClusterBox ? placeToClusterId.get(placeId) || null : null;
-  state.selectedId = placeId;
-  state.selectedClusterId = cid;
-  state.activeNearbyKey = token;
-  state.nearbyCount = 0;
-  mapEngine?.clearNearbyPois();
-  mapEngine?.setSelection(placeId, cid);
-  updateSelectionUI();
-  syncOverlayStates();
-
-  try {
-    const pois = await searchAroundRealPois({ lng: place.lng, lat: place.lat, keywords: meta.kw, types: meta.types, radius: 800 });
-    if (state.activeNearbyKey !== token) return; // 已切换到别的配套，丢弃旧结果
-    state.nearbyCount = pois.length;
-    mapEngine?.showNearbyPois({ centerLng: place.lng, centerLat: place.lat, radius: 800, iconId: meta.icon, color: meta.color, pois });
-    syncOverlayStates();
-    const tip = state.readonly || !pois.length ? '' : '，点图标可收藏';
-    const nm = cleanDisplayTitle(place.name);
-    showOverlayBanner(pois.length ? `「${nm}」800m 内有 ${pois.length} 个${meta.label}${tip}` : `「${nm}」800m 内没找到${meta.label}`, meta.icon);
-  } catch (err) {
-    if (state.activeNearbyKey !== token) return;
-    state.activeNearbyKey = null;
-    syncOverlayStates();
-    showToast(err.message, { type: 'error' });
-  }
-}
-
 // ==================== 地铁站卡片 ====================
 function showMetroStationCard(station) {
   const popup = $('metroStationPopup');
@@ -1990,11 +2235,9 @@ function showOverlayBanner(text, iconId = 'i-info') {
 }
 
 function clearTemporaryMapLayers() {
-  state.activeNearbyKey = null;
   state.activeRoute = null;
   mapEngine?.clearCommuteRoute();
   mapEngine?.clearRangeCircles();
-  mapEngine?.clearNearbyPois();
   mapEngine?.clearSearchState();
   $('activeOverlayBar').classList.add('hidden');
   $('metroStationPopup').classList.add('hidden');
@@ -2390,6 +2633,19 @@ function bindEvents() {
     searchDebounceTimer = setTimeout(() => performSearch(val, false), 320);
   });
 
+  // 搜索框直接粘贴小红书链接 / 分享口令 / 群招租文案 -> 自动转入智能识别房源！
+  searchInput.addEventListener('paste', (e) => {
+    if (state.readonly) return;
+    const pasted = e.clipboardData?.getData('text/plain') || '';
+    if (looksLikeListingShareText(pasted)) {
+      e.preventDefault();
+      searchInput.value = '';
+      clearBtn.classList.add('hidden');
+      dropdown.classList.add('hidden');
+      runSmartRecognize(pasted).catch((err) => showToast(err.message, { type: 'error' }));
+    }
+  });
+
   searchInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -2416,6 +2672,10 @@ function bindEvents() {
       clearTimeout(searchDebounceTimer);
       // 逐层关闭：下拉 / 点选 / 站点卡 → 路线与周边图层 → 取消选中
       let consumed = false;
+      if (!$('statusPopover').classList.contains('hidden')) {
+        closeStatusPopover();
+        consumed = true;
+      }
       if (!dropdown.classList.contains('hidden')) {
         searchAbort?.abort();
         searchSeq += 1; // 丢弃还在路上的结果，避免关闭后又弹出
@@ -2435,7 +2695,7 @@ function bindEvents() {
         consumed = true;
       }
       if (consumed) return;
-      if (!$('activeOverlayBar').classList.contains('hidden') || state.activeRoute || state.activeNearbyKey) {
+      if (!$('activeOverlayBar').classList.contains('hidden') || state.activeRoute) {
         clearTemporaryMapLayers();
         return;
       }
@@ -2521,6 +2781,98 @@ function bindEvents() {
   });
   $('btnCancelPick').addEventListener('click', cancelPick);
 
+  // 顶部「📋 识别房源」弹窗 & 弹窗内「✨ 粘贴文案自动填表」
+  $('btnSmartImport')?.addEventListener('click', () => {
+    if (state.readonly) return;
+    ensureHouseSourceSelectorRendered();
+    $('smartImportText').value = '';
+    state.smartPresetSource = '';
+    document.querySelectorAll('#smartSourcePreset .spot-cat-chip').forEach((c) => c.classList.toggle('active', c.dataset.presetSrc === ''));
+    openModal('smartImportModal');
+    setTimeout(() => $('smartImportText')?.focus(), 60);
+  });
+
+  $('smartSourcePreset')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-preset-src]');
+    if (!btn) return;
+    state.smartPresetSource = btn.dataset.presetSrc || '';
+    document.querySelectorAll('#smartSourcePreset .spot-cat-chip').forEach((c) => c.classList.toggle('active', c === btn));
+  });
+
+  $('btnRunSmartImport')?.addEventListener('click', async () => {
+    const btn = $('btnRunSmartImport');
+    const text = $('smartImportText').value.trim();
+    if (!text) return showToast('请先粘贴小红书链接/口令或招租文案');
+    btn.disabled = true;
+    btn.textContent = '⏳ 正在识别…';
+    try {
+      await runSmartRecognize(text, { presetSource: state.smartPresetSource });
+    } catch (err) {
+      showToast(err.message, { type: 'error' });
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '✨ 自动识别并定位';
+    }
+  });
+
+  $('smartImportText')?.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      e.preventDefault();
+      $('btnRunSmartImport')?.click();
+    }
+  });
+
+  $('btnModalPasteParse')?.addEventListener('click', async () => {
+    let clip = '';
+    try {
+      clip = (await navigator.clipboard?.readText?.()) || '';
+    } catch {}
+    const text =
+      clip && looksLikeListingShareText(clip)
+        ? clip
+        : window.prompt('粘贴小红书分享链接/口令或司内租房群招租文字，将自动提取租金、链接、备注和图片：', clip || '');
+    if (!text || !text.trim()) return;
+    try {
+      await runSmartRecognize(text, { intoOpenPlaceModal: true });
+    } catch (err) {
+      showToast(err.message, { type: 'error' });
+    }
+  });
+
+  // 状态弹出菜单选择 & 点击外部关闭
+  $('statusPopover')?.addEventListener('click', (e) => {
+    const item = e.target.closest('[data-status-pick]');
+    if (!item) return;
+    e.stopPropagation();
+    const place = findPlace(state.statusMenuTargetId);
+    const next = item.dataset.statusPick || '';
+    closeStatusPopover();
+    if (!place || state.readonly) return;
+    if (next && PLACE_STATUS[next]) place.status = next;
+    else delete place.status;
+    renderPlaceList();
+    refreshMap();
+    renderPeek();
+    persistStore();
+    if (next && PLACE_STATUS[next]) {
+      const m = PLACE_STATUS[next];
+      showToast(
+        isMutedStatus(next)
+          ? `已标为「${m.icon} ${m.label}」（已移至列表下方并保留灰色地块）`
+          : `已标为「${m.icon} ${m.label}」`
+      );
+    } else {
+      showToast('已清除看房状态标记');
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#statusPopover') && !e.target.closest('[data-action="open-status-menu"]')) {
+      closeStatusPopover();
+    }
+  });
+  $('placeListContainer')?.addEventListener('scroll', closeStatusPopover, { passive: true });
+
   document.addEventListener('keydown', (e) => {
     const typing = e.target.closest?.('input, textarea, [contenteditable]');
     if (e.key === '/' && !typing && !state.readonly && !document.querySelector('dialog[open]')) {
@@ -2531,6 +2883,8 @@ function bindEvents() {
 
   // 表单
   ensureSpotCatSelectorRendered();
+  ensureHouseSourceSelectorRendered();
+  ensureModalStatusSelectorRendered();
   $('kindSelector').addEventListener('click', (e) => {
     const card = e.target.closest('.kind-card');
     if (!card) return;
@@ -2544,6 +2898,91 @@ function bindEvents() {
     if (!chip) return;
     state.spotCatTouched = true;
     setSpotCategoryRadio(chip.dataset.cat);
+  });
+  $('houseSourceSelector')?.addEventListener('click', (e) => {
+    const chip = e.target.closest('.spot-cat-chip');
+    if (!chip) return;
+    state.sourceTouched = true;
+    const next = chip.dataset.src === state.modalSource ? '' : chip.dataset.src;
+    setHouseSourceValue(next);
+  });
+  $('modalStatusSelector')?.addEventListener('click', (e) => {
+    const chip = e.target.closest('.spot-cat-chip');
+    if (!chip) return;
+    const next = chip.dataset.st === state.modalStatus ? '' : chip.dataset.st;
+    setModalStatusValue(next);
+  });
+  $('placeLink').addEventListener('input', () => {
+    const raw = $('placeLink').value;
+    // 如果把整段小红书分享口令粘贴到了链接框，自动剥出干净 URL 并识别来源
+    const urlOnly = firstUrlIn(raw);
+    if (urlOnly && raw.trim() !== urlOnly && raw.length > urlOnly.length + 6) {
+      $('placeLink').value = urlOnly;
+      runSmartRecognize(raw, { intoOpenPlaceModal: true }).catch(() => {});
+      return;
+    }
+    if (!state.sourceTouched) {
+      const autoSrc = inferHouseSource({ link: raw, notes: $('placeNotes').value });
+      if (autoSrc) setHouseSourceValue(autoSrc);
+    }
+  });
+
+  // 弹窗内位置候选切换 & 手动搜其他小区定位
+  $('modalPoiChips')?.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-cand-idx]');
+    if (!chip) return;
+    const idx = Number(chip.dataset.candIdx);
+    const cand = state.modalCandidates[idx];
+    if (!cand) return;
+    document.querySelectorAll('#modalPoiChips .mpp-chip').forEach((c, i) => c.classList.toggle('active', i === idx));
+    applyModalLocationCandidate(cand);
+  });
+  $('btnToggleModalLocSearch')?.addEventListener('click', () => {
+    const sw = $('modalLocSearchWrap');
+    sw.classList.toggle('hidden');
+    if (!sw.classList.contains('hidden')) $('modalLocSearchInput')?.focus();
+  });
+  let modalLocTimer = null;
+  $('modalLocSearchInput')?.addEventListener('input', () => {
+    clearTimeout(modalLocTimer);
+    const q = $('modalLocSearchInput').value.trim();
+    const resEl = $('modalLocResults');
+    if (!q) {
+      resEl.innerHTML = '';
+      return;
+    }
+    modalLocTimer = setTimeout(async () => {
+      try {
+        const ref = getSearchReference();
+        const pois = await searchRealPlaces(q, { lng: ref.lng, lat: ref.lat });
+        resEl._pois = pois.slice(0, 6);
+        resEl.innerHTML = resEl._pois
+          .map(
+            (p, i) => `
+            <button type="button" class="mpp-res-row" data-mloc-idx="${i}">
+              <strong>${escapeHtml(p.name)}</strong>
+              <span>${escapeHtml([p.district, p.address].filter(Boolean).join(' · '))}</span>
+            </button>`
+          )
+          .join('');
+      } catch {}
+    }, 280);
+  });
+  $('modalLocResults')?.addEventListener('click', (e) => {
+    const row = e.target.closest('[data-mloc-idx]');
+    if (!row) return;
+    const poi = $('modalLocResults')._pois?.[Number(row.dataset.mlocIdx)];
+    if (!poi) return;
+    const nearSaved = state.store.places.find(
+      (a) => a.kind === 'area' && Number.isFinite(Number(a.lng)) && distanceMeters(poi.lng, poi.lat, a.lng, a.lat) <= 85
+    );
+    const cand = nearSaved
+      ? { isExistingArea: true, areaId: nearSaved.id, name: cleanDisplayTitle(nearSaved.name), address: nearSaved.address || '', district: '', lng: nearSaved.lng, lat: nearSaved.lat }
+      : { isExistingArea: false, areaId: '', name: poi.name, address: poi.address || '', district: poi.district || '', lng: poi.lng, lat: poi.lat };
+    state.modalCandidates = [cand, ...state.modalCandidates.filter((c) => c.name !== cand.name)].slice(0, 6);
+    renderModalPoiCandidates(state.modalCandidates, 0);
+    applyModalLocationCandidate(cand);
+    if (!$('placeName').value.trim()) $('placeName').value = cand.name;
   });
   $('placeName').addEventListener('input', () => {
     if (!state.spotCatTouched) {
@@ -2677,7 +3116,10 @@ function bindEvents() {
     const lng = Number($('placeLng').value);
     const lat = Number($('placeLat').value);
     if (!inShenzhen(lng, lat)) {
-      showToast('坐标无效或不在深圳范围内，请重新搜索或点选', { type: 'error' });
+      $('modalPoiPicker')?.classList.remove('hidden');
+      $('modalLocSearchWrap')?.classList.remove('hidden');
+      $('modalLocSearchInput')?.focus();
+      showToast('请先在「位置」处搜一下或选定深圳小区坐标', { type: 'error' });
       return;
     }
     const rawLink = $('placeLink').value.trim();
@@ -2705,10 +3147,18 @@ function bindEvents() {
       .value.replace(/\s*[-·—－]+\s*$/, '')
       .trim();
 
+    const selectedSource =
+      kind === 'house'
+        ? state.modalSource || inferHouseSource({ link, notes: $('placeNotes').value.trim() })
+        : '';
+    const selectedStatus = kind !== 'spot' && PLACE_STATUS[state.modalStatus] ? state.modalStatus : '';
+
     const item = {
       name: cleanedName,
       kind,
       ...(parentArea ? { areaId: parentArea.id } : {}),
+      ...(selectedSource ? { source: selectedSource } : {}),
+      ...(selectedStatus ? { status: selectedStatus } : {}),
       ...(selectedSpotCat ? { spotCategory: selectedSpotCat } : {}),
       ...(cleanImages.length > 0 ? { images: cleanImages } : {}),
       price: $('placePrice').value.trim(),
@@ -2735,6 +3185,8 @@ function bindEvents() {
       needCommute = kind !== 'spot' && (geoChanged || !existing.commute);
       Object.assign(existing, item);
       if (!parentArea) delete existing.areaId;
+      if (!selectedSource) delete existing.source;
+      if (!selectedStatus) delete existing.status;
       if (cleanImages.length === 0) delete existing.images;
       if (kind === 'spot') {
         existing.commute = null;
@@ -2882,17 +3334,9 @@ function bindEvents() {
         return;
       }
 
-      if (action === 'cycle-status') {
+      if (action === 'open-status-menu') {
         if (state.readonly) return;
-        const cur = placeStatus(place);
-        const next = STATUS_CYCLE[(STATUS_CYCLE.indexOf(cur) + 1) % STATUS_CYCLE.length];
-        if (next) place.status = next;
-        else delete place.status;
-        renderPlaceList();
-        refreshMap();
-        renderPeek();
-        persistStore();
-        if (next === 'no') showToast(`已排除「${cleanDisplayTitle(place.name)}」，地图上已变灰`);
+        openStatusPopover(actionEl, id);
         return;
       }
 
@@ -2900,8 +3344,6 @@ function bindEvents() {
         const mode = action === 'draw-bike' ? 'cycling' : 'transit';
         const ok = mapEngine?.drawCommuteRoute(place.commute, mode, { startColor: kindColor });
         if (!ok) return showToast('暂无这条路线的数据');
-        mapEngine?.clearNearbyPois();
-        state.activeNearbyKey = null;
         state.activeRoute = `${id}:${mode}`;
         const boxCid = actionEl.closest('.area-cluster')?.dataset.clusterId || null;
         state.selectedId = id;
@@ -2919,9 +3361,6 @@ function bindEvents() {
         }
       } else if (action === 'open-lightbox') {
         openLightbox(place.images, Number(actionEl.dataset.imgIdx) || 0, cleanDisplayTitle(place.name));
-      } else if (action === 'show-nearby') {
-        if (mqMobile.matches) setSheet('peek');
-        handleShowNearby(id, actionEl.dataset.nkey);
       } else if (!state.readonly && action === 'recalc-commute') {
         state.pendingCommute.add(id);
         renderPlaceList();
@@ -2944,7 +3383,7 @@ function bindEvents() {
         state.store.places = state.store.places.filter((x) => x.id !== id);
         if (state.selectedId === id) state.selectedId = null;
         if (state.selectedClusterId === `cluster_${id}`) state.selectedClusterId = null;
-        if (state.activeNearbyKey?.startsWith(id) || state.activeRoute?.startsWith(id)) clearTemporaryMapLayers();
+        if (state.activeRoute?.startsWith(id)) clearTemporaryMapLayers();
         if (state.hoverId === id) setHover(null);
         refreshAll();
         await persistStore();
@@ -3072,6 +3511,8 @@ function bindEvents() {
           id: typeof p.id === 'string' && p.id ? p.id : uid('place'),
           kind: ['area', 'house', 'spot'].includes(p.kind) ? p.kind : 'area',
           ...(p.kind === 'house' && typeof p.areaId === 'string' && p.areaId ? { areaId: p.areaId } : {}),
+          ...(p.kind === 'house' && typeof p.source === 'string' && HOUSE_SOURCES[p.source] ? { source: p.source } : {}),
+          ...(typeof p.status === 'string' && PLACE_STATUS[p.status] ? { status: p.status } : {}),
           ...(p.kind === 'spot' && typeof p.spotCategory === 'string' && SPOT_CATEGORIES[p.spotCategory]
             ? { spotCategory: p.spotCategory }
             : {}),

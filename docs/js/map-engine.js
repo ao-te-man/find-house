@@ -74,8 +74,35 @@ export function getSpotCategoryMeta(item = {}) {
   return SPOT_CATEGORIES[inferSpotCategory(item)] || SPOT_CATEGORIES.other;
 }
 
+export const HOUSE_SOURCES = {
+  xhs: { key: 'xhs', label: '小红书', short: '小红书', icon: 'i-xhs', color: '#FF2442', ink: '#D91833', soft: '#FFF0F2' },
+  internal: { key: 'internal', label: '司内租房群', short: '司内', icon: 'i-internal', color: '#2563EB', ink: '#1D4ED8', soft: '#EFF6FF' },
+  douban: { key: 'douban', label: '豆瓣/闲鱼', short: '豆瓣', icon: 'i-douban', color: '#16A34A', ink: '#15803D', soft: '#DCFCE7' },
+  direct: { key: 'direct', label: '公寓/房东直租', short: '直租', icon: 'i-direct', color: '#7C3AED', ink: '#6D28D9', soft: '#F3E8FF' },
+  agent: { key: 'agent', label: '中介/贝壳', short: '中介', icon: 'i-agent', color: '#D97706', ink: '#B45309', soft: '#FEF3C7' },
+  walkin: { key: 'walkin', label: '实地扫街', short: '扫街', icon: 'i-walkin', color: '#52525B', ink: '#3F3F46', soft: '#F4F4F5' }
+};
+
+export const HOUSE_SOURCE_LIST = Object.values(HOUSE_SOURCES);
+
+export function inferHouseSource(item = {}) {
+  if (item?.source && HOUSE_SOURCES[item.source]) return item.source;
+  const s = `${item?.link || ''} ${item?.notes || ''}`;
+  if (/xiaohongshu\.com|xhslink\.com|rednote|小红书/i.test(s)) return 'xhs';
+  if (/\b(?:bbs\.)?woa\.com|\boa\.com|司内|鹅厂|乐问|企微群/i.test(s)) return 'internal';
+  if (/douban\.com|goofish\.com|闲鱼|豆瓣/i.test(s)) return 'douban';
+  if (/ke\.com|lianjia\.com|58\.com|anjuke\.com|贝壳|链家/i.test(s)) return 'agent';
+  if (/ziroom\.com/i.test(item?.link || '')) return 'direct';
+  return '';
+}
+
+export function getHouseSourceMeta(item = {}) {
+  const k = inferHouseSource(item);
+  return k ? HOUSE_SOURCES[k] || null : null;
+}
+
 const COMPANY_COLOR = '#16161D';
-const MUTED_COLOR = '#9A9BA3';
+const MUTED_COLOR = '#64748B';
 const ACCENT = '#2F6BFF';
 const BIKE_ROUTE_COLOR = '#12B886';
 const WALK_ROUTE_COLOR = '#8E8F98';
@@ -193,30 +220,104 @@ export function compactRentText(range) {
   return `¥${formatK(a)}–${formatK(b)}`;
 }
 
-// ==================== 看房状态 ====================
+// ==================== 看房状态（6 档真实找房流转状态，兼容旧版 seen/no/like） ====================
 export const PLACE_STATUS = {
-  like: { key: 'like', icon: '❤️', label: '心动' },
-  seen: { key: 'seen', icon: '✅', label: '已看' },
-  no: { key: 'no', icon: '🚫', label: '排除' }
+  todo: {
+    key: 'todo',
+    icon: '📅',
+    label: '准备去看',
+    short: '待看',
+    muted: false,
+    color: '#0284C7',
+    ink: '#0369A1',
+    soft: '#E0F2FE',
+    desc: '列入周末扫街 / 实地看房计划'
+  },
+  contact: {
+    key: 'contact',
+    icon: '💬',
+    label: '已联待约',
+    short: '在聊',
+    muted: false,
+    color: '#4F46E5',
+    ink: '#4338CA',
+    soft: '#EEF2FF',
+    desc: '已加房东/转租微信，约时间或等视频'
+  },
+  like: {
+    key: 'like',
+    icon: '❤️',
+    label: '心动备选',
+    short: '心动',
+    muted: false,
+    color: '#E11D48',
+    ink: '#BE123C',
+    soft: '#FFE4E6',
+    desc: '很满意，纳入最终谈价备选池'
+  },
+  seen: {
+    key: 'seen',
+    icon: '🤔',
+    label: '看完观望',
+    short: '观望',
+    muted: false,
+    color: '#D97706',
+    ink: '#B45309',
+    soft: '#FEF3C7',
+    desc: '实地看过了还行，留作保底对比'
+  },
+  no: {
+    key: 'no',
+    icon: '🙅',
+    label: '看完不行',
+    short: '不行',
+    muted: true,
+    color: '#64748B',
+    ink: '#475569',
+    soft: '#F1F5F9',
+    desc: '采光/噪音/环境踩雷，不再考虑'
+  },
+  rented: {
+    key: 'rented',
+    icon: '🔒',
+    label: '已经租出',
+    short: '已租',
+    muted: true,
+    color: '#64748B',
+    ink: '#475569',
+    soft: '#F1F5F9',
+    desc: '房源已出租或下架，留档防重复问'
+  }
 };
-export const STATUS_CYCLE = ['', 'like', 'seen', 'no'];
+export const STATUS_LIST = Object.values(PLACE_STATUS);
+export const STATUS_CYCLE = ['', ...STATUS_LIST.map((s) => s.key)];
 
 export function placeStatus(p) {
   return p && PLACE_STATUS[p.status] ? p.status : '';
 }
 
-// 小区整体状态：小区被排除或其下房源全部排除 → 排除；任一心动 → 心动
-export function groupStatus(area, houses = []) {
-  if (area && placeStatus(area) === 'no') return 'no';
-  const members = houses.length ? houses : area ? [area] : [];
-  if (members.length && members.every((h) => placeStatus(h) === 'no')) return 'no';
-  if ([area, ...houses].some((x) => x && placeStatus(x) === 'like')) return 'like';
-  return '';
+export function isMutedStatus(st) {
+  return Boolean(st && PLACE_STATUS[st]?.muted);
 }
 
-// 计算价格区间时忽略已排除的房源（除非全部都被排除）
+// 小区整体状态：小区本身被淘汰或其下房源全部淘汰 → 淘汰态；否则按 心动 > 已联 > 待看 > 观望 汇总
+export function groupStatus(area, houses = []) {
+  const areaSt = area ? placeStatus(area) : '';
+  if (isMutedStatus(areaSt)) return areaSt;
+  const members = houses.length ? houses : area ? [area] : [];
+  if (members.length && members.every((h) => isMutedStatus(placeStatus(h)))) {
+    return placeStatus(members[0]) || 'no';
+  }
+  const all = [area, ...houses].filter(Boolean).map(placeStatus).filter(Boolean);
+  for (const priKey of ['like', 'contact', 'todo', 'seen']) {
+    if (all.includes(priKey)) return priKey;
+  }
+  return areaSt || '';
+}
+
+// 计算价格区间时忽略已淘汰/已租出的房源（除非全部都是淘汰态）
 export function livePriced(list = []) {
-  const alive = list.filter((x) => placeStatus(x) !== 'no');
+  const alive = list.filter((x) => !isMutedStatus(placeStatus(x)));
   return alive.length ? alive : list;
 }
 
@@ -278,6 +379,14 @@ const EMOJI_ICONS = {
   'i-house': '🏠',
   'i-star': '⭐',
   'i-range': '⭕',
+  'i-xhs': '📕',
+  'i-internal': '🐧',
+  'i-douban': '🫛',
+  'i-direct': '🏢',
+  'i-agent': '🧑‍💼',
+  'i-walkin': '🚶',
+  'i-paste': '📋',
+  'i-magic': '✨',
   'i-download': '⬇️',
   'i-upload': '📂',
   'i-route': '🛣️',
@@ -674,8 +783,6 @@ export class RentMapEngine {
     this.placeLayers = new Map();
     this.companyLayer = null;
 
-    this.nearbyMarkers = [];
-    this.nearbyCircle = null;
     this.walkCircles = [];
     this.commuteOverlays = [];
     this.myLocationOverlays = [];
@@ -772,7 +879,7 @@ export class RentMapEngine {
       }, timeoutMs);
       script.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(
         jsKey
-      )}&plugin=AMap.Scale,AMap.LineSearch,AMap.Geocoder,AMap.PlaceSearch`;
+      )}&plugin=AMap.Scale,AMap.LineSearch,AMap.Geocoder`;
       script.async = true;
       script.onload = () => {
         clearTimeout(timer);
@@ -1051,7 +1158,6 @@ export class RentMapEngine {
     this.containerEl.classList.toggle('zoom-far-hide-labels', z < 11.3);
     this.containerEl.classList.toggle('zoom-meta-level', z >= 13.6);
     this.containerEl.classList.toggle('zoom-detail-level', z >= 14.6);
-    this.containerEl.classList.toggle('zoom-nearby-detail', z >= 16);
     this.updateMetroWeights();
   }
 
@@ -1225,12 +1331,12 @@ export class RentMapEngine {
         new this.AMap.Polygon({
           path,
           strokeColor: c,
-          strokeWeight: 1.6,
-          strokeOpacity: 0.92,
+          strokeWeight: muted ? 1.7 : 1.6,
+          strokeOpacity: muted ? 0.86 : 0.92,
           strokeStyle: estimate || muted ? 'dashed' : 'solid',
           strokeDasharray: [6, 4],
           fillColor: c,
-          fillOpacity: muted ? 0.03 : estimate ? 0.06 : 0.1,
+          fillOpacity: muted ? 0.11 : estimate ? 0.06 : 0.1,
           zIndex: 26,
           cursor
         })
@@ -1267,7 +1373,7 @@ export class RentMapEngine {
     const parts = !isSpot ? getBoundaryParts(entry.boundary) : [];
     const hasPoly = parts.length > 0;
     const estimate = hasPoly && boundaryConfidence(entry.boundary) === 'estimate';
-    const muted = entry.status === 'no';
+    const muted = isMutedStatus(entry.status);
     const layer = {
       id: entry.id,
       clusterId: entry.clusterId,
@@ -1335,13 +1441,14 @@ export class RentMapEngine {
       entry.houseCount > 0
         ? `<span class="halo-house-badge">${icon('i-house')}<span class="halo-house-num">${entry.houseCount}</span></span>`
         : '';
-    const statusGlyph = entry.status === 'like' ? `<span class="hl-status">${icon(PLACE_STATUS.like.icon)}</span>` : '';
+    const stMeta = entry.status ? PLACE_STATUS[entry.status] : null;
+    const statusGlyph = stMeta ? `<span class="hl-status" title="看房状态：${escapeHtml(stMeta.label)}">${icon(stMeta.icon)}</span>` : '';
 
     const el = document.createElement('div');
     el.className = `halo-map-label kind-${entry.visualKind} ${hasPoly ? 'pos-n' : 'is-point-only'}${muted ? ' st-no' : ''}${
       entry.status === 'like' ? ' st-like' : ''
     }`;
-    el.style.setProperty('--label-color', muted ? '#8E8F98' : meta.ink);
+    el.style.setProperty('--label-color', muted ? '#475569' : meta.ink);
     el.style.setProperty('--spot-color', meta.color);
     const name = escapeHtml(entry.displayName);
     const shortName = escapeHtml(entry.shortName || entry.displayName);
@@ -1428,12 +1535,12 @@ export class RentMapEngine {
     const hov = this.isLayerHovered(layer);
     // 有选中对象时，其余地块整体退后一层（悬停的除外）
     const dim = Boolean(this.focusLayer) && !sel && !hov;
-    const baseFill = layer.muted ? 0.03 : layer.estimate ? 0.06 : 0.1;
+    const baseFill = layer.muted ? 0.11 : layer.estimate ? 0.06 : 0.1;
     layer.polygons.forEach((pg) =>
       pg.setOptions({
-        strokeWeight: sel ? 2.6 : hov ? 2.2 : 1.6,
-        strokeOpacity: dim ? 0.42 : 0.92,
-        fillOpacity: sel ? 0.22 : hov ? 0.18 : dim ? Math.min(baseFill, 0.04) : baseFill,
+        strokeWeight: sel ? 2.6 : hov ? 2.2 : layer.muted ? 1.7 : 1.6,
+        strokeOpacity: dim ? 0.5 : layer.muted ? 0.86 : 0.92,
+        fillOpacity: sel ? 0.22 : hov ? 0.18 : dim ? Math.min(baseFill, 0.06) : baseFill,
         zIndex: sel ? 46 : hov ? 44 : 26
       })
     );
@@ -1669,7 +1776,8 @@ export class RentMapEngine {
       if (farHide && !sel) continue;
       let pri = layer.houseCount > 0 ? 68 : { house: 60, area: 50, spot: 40 }[layer.visualKind || layer.place.kind] || 40;
       if (layer.status === 'like') pri += 15;
-      if (layer.status === 'no') pri -= 30;
+      else if (layer.status === 'todo' || layer.status === 'contact') pri += 6;
+      else if (isMutedStatus(layer.status)) pri -= 10;
       items.push({ layer, pri: sel ? 300 : pri });
     }
     items.sort((a, b) => b.pri - a.pri);
@@ -1694,7 +1802,8 @@ export class RentMapEngine {
         if (L.shortLen && L.shortLen < L.nameLen) {
           levels.push({ lvl: 2, w: l1w - nameW + (nameW * L.shortLen) / L.nameLen, h: l1h });
         }
-        if (L.hasPoly && L.miniLen) levels.push({ lvl: 3, w: (L.miniLen * 6.6 + 4) * k, h: 14 * k });
+        // 已变灰区域保留名称（不降级为只有分钟数的 lv-3），确保在地图上仍能认出是哪片已排除区域
+        if (L.hasPoly && L.miniLen && !L.muted) levels.push({ lvl: 3, w: (L.miniLen * 6.6 + 4) * k, h: 14 * k });
       }
       it.levels = levels;
     }
@@ -1902,62 +2011,6 @@ export class RentMapEngine {
 
   clearSearchState() {
     this.clearSearchMarkersOnly();
-  }
-
-  // ==================== 周边 800m 配套 ====================
-  showNearbyPois({ centerLng, centerLat, radius = 800, iconId = 'i-pin', color = ACCENT, pois = [] }) {
-    this.clearNearbyPois();
-    if (!this.ready) return;
-    const c = safeColor(color, ACCENT);
-
-    this.nearbyCircle = new this.AMap.Circle({
-      center: [centerLng, centerLat],
-      radius,
-      strokeColor: c,
-      strokeWeight: 1.2,
-      strokeOpacity: 0.7,
-      strokeStyle: 'dashed',
-      strokeDasharray: [5, 4],
-      fillColor: c,
-      fillOpacity: 0.045,
-      zIndex: 20,
-      bubble: true
-    });
-    this.map.add(this.nearbyCircle);
-
-    pois.forEach((poi, i) => {
-      const distText = poi.distance != null && Number.isFinite(poi.distance) ? `${Math.round(poi.distance)}m` : '';
-      const el = document.createElement('div');
-      el.className = 'nearby-poi-tag';
-      el.style.setProperty('--poi-color', c);
-      el.style.animationDelay = `${Math.min(i, 12) * 25}ms`;
-      const name = escapeHtml(poi.name);
-      el.innerHTML = `
-        <span class="nearby-glyph">${icon(iconId)}</span>
-        <span class="nearby-caption">
-          <span class="halo-sub-text" data-text="${name}" style="color:var(--ink-1);font-size:11.5px">${name}</span>
-          ${distText ? `<span class="halo-sub-text" data-text="${distText}">${distText}</span>` : ''}
-        </span>`;
-      el.title = `${poi.name}${distText ? ` · ${distText}` : ''}`;
-      const marker = new this.AMap.Marker({ position: [poi.lng, poi.lat], content: el, anchor: 'center', zIndex: 100 });
-      marker.on('click', () => this.callbacks.onNearbyPoiClick?.(poi));
-      this.nearbyMarkers.push(marker);
-    });
-    if (this.nearbyMarkers.length > 0) this.map.add(this.nearbyMarkers);
-    // 按圈自适应视野（窄栏 / 宽屏 / 手机半屏都刚好放下）
-    this.map.setFitView([this.nearbyCircle], false, this.avoidPadding(48), 16.5);
-  }
-
-  clearNearbyPois() {
-    if (!this.map) return;
-    if (this.nearbyCircle) {
-      this.map.remove(this.nearbyCircle);
-      this.nearbyCircle = null;
-    }
-    if (this.nearbyMarkers.length > 0) {
-      this.map.remove(this.nearbyMarkers);
-      this.nearbyMarkers = [];
-    }
   }
 
   // ==================== 范围圈 ====================

@@ -84,6 +84,23 @@ export async function uploadCompressedImage(dataUrl) {
   return readJsonResponse(resp, '图片上传失败');
 }
 
+export async function parseListingInput(text, { refLng, refLat } = {}) {
+  if (IS_PURE_STATIC) throw new Error('只读模式下无法解析房源');
+  const resp = await fetch('./api/parse-listing', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, refLng, refLat })
+  });
+  const data = await readJsonResponse(resp, '识别房源失败');
+  return data.parsed;
+}
+
+export async function fetchProxiedRemoteImageBlob(remoteUrl) {
+  const resp = await fetch(`./api/proxy-image?url=${encodeURIComponent(remoteUrl)}`);
+  if (!resp.ok) throw new Error('拉取帖子图片失败');
+  return resp.blob();
+}
+
 export async function fetchMetroCache() {
   if (!IS_PURE_STATIC) {
     try {
@@ -124,61 +141,6 @@ export async function searchRealPlaces(keywords, { types = '', lng, lat, signal 
   const resp = await fetch(`./api/amap/search?${params.toString()}`, { signal });
   const data = await readJsonResponse(resp, '搜索失败');
   return data.pois || [];
-}
-
-function searchNearByInBrowser({ lng, lat, keywords, types, radius }) {
-  return new Promise((resolve, reject) => {
-    const ps = new window.AMap.PlaceSearch({
-      city: '深圳',
-      type: types || '',
-      pageSize: 18,
-      pageIndex: 1
-    });
-    const timer = setTimeout(() => reject(new Error('周边查询超时')), 9000);
-    ps.searchNearBy(keywords || '', [lng, lat], radius, (status, result) => {
-      clearTimeout(timer);
-      if (status === 'complete' && result?.poiList?.pois) {
-        resolve(
-          result.poiList.pois.map((p) => ({
-            amapId: p.id || '',
-            name: p.name || '',
-            address: typeof p.address === 'string' ? p.address : '',
-            type: p.type || '',
-            distance: p.distance != null ? Number(p.distance) : null,
-            lng: p.location.lng,
-            lat: p.location.lat
-          }))
-        );
-      } else if (status === 'no_data') {
-        resolve([]);
-      } else {
-        reject(new Error('周边查询暂不可用（' + (typeof result === 'string' ? result : result?.info || status) + '）'));
-      }
-    });
-  });
-}
-
-export async function searchAroundRealPois({ lng, lat, keywords = '', types = '', radius = 800 }) {
-  if (!IS_PURE_STATIC) {
-    const params = new URLSearchParams({ location: `${lng},${lat}`, radius: String(radius) });
-    if (keywords) params.set('keywords', keywords);
-    if (types) params.set('types', types);
-    try {
-      const resp = await fetch(`./api/amap/around?${params.toString()}`);
-      const ct = resp.headers.get('content-type') || '';
-      if (ct.includes('application/json')) {
-        const data = await readJsonResponse(resp, '周边查询失败');
-        return data.pois || [];
-      }
-    } catch (err) {
-      if (!window.AMap?.PlaceSearch) throw err;
-    }
-  }
-
-  if (window.AMap && window.AMap.PlaceSearch) {
-    return searchNearByInBrowser({ lng, lat, keywords, types, radius });
-  }
-  throw new Error('地图尚未就绪，暂时无法查询周边');
 }
 
 export async function calculateRealCommute({ fromLng, fromLat, toLng, toLat }) {
