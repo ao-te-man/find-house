@@ -1,12 +1,12 @@
 {
   "readonly": true,
-  "staticBuildAt": "2026-12-14T05:05:04.350Z",
+  "staticBuildAt": "2026-12-14T05:29:40.510Z",
   "settings": {
     "city": "深圳",
     "jsKey": "61498b187abc2d9b95a8a3adf034e7ca",
     "securityJsCode": "154c8d4c741e051fceae7ce77166472e",
     "webServiceKey": "",
-    "baseStyle": "standard",
+    "baseStyle": "minimal_building",
     "showMetro": true,
     "defaultCenter": [
       113.87476,
@@ -57,6 +57,18 @@
     }
   },
   "places": [
+    {
+      "id": "place_mxmu29a4_xxxda",
+      "name": "星程酒店(深圳宝安中心宝体地铁站店)",
+      "kind": "spot",
+      "price": "",
+      "link": "",
+      "notes": "",
+      "address": "宝安区 罗田路16-1号金成时代家园北京居1-3层",
+      "lng": 113.883238,
+      "lat": 22.562376,
+      "createdAt": 1797226176892
+    },
     {
       "id": "place_mxm1rcvt_2z193",
       "name": "科兴美寓(前海科兴店)",
