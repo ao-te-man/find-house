@@ -1,0 +1,21 @@
+# 由 server.mjs 自动生成（Cloudflare 静态资源 _headers 格式），请勿手动修改
+/*
+  X-Content-Type-Options: nosniff
+
+/static-data/*
+  Cache-Control: no-cache
+
+/*.js
+  Cache-Control: no-cache
+
+/js/*
+  Cache-Control: no-cache
+
+/css/*
+  Cache-Control: no-cache
+
+/
+  Cache-Control: no-cache
+
+/index.html
+  Cache-Control: no-cache
