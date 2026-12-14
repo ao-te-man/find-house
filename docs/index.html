@@ -17,6 +17,8 @@
     <div id="sidebarWrapper" class="sidebar-wrapper">
       <aside id="sidebar" class="sidebar" aria-label="我的找房标记">
         <div class="sheet-handle" id="sheetHandle" aria-hidden="true"><span></span></div>
+        <!-- 手机抽屉最低档：当前选中地块速览（桌面端隐藏） -->
+        <div class="sheet-peek" id="sheetPeek"></div>
 
         <header class="sidebar-header">
           <div class="brand">
@@ -30,12 +32,6 @@
           </div>
 
           <div class="header-right-cluster">
-            <div class="seg seg-sm split-preset-group" id="sidebarPresetGroup" title="切换左侧看板与地图的屏幕占比">
-              <button type="button" class="seg-btn split-preset-btn" data-width="34vw">窄栏</button>
-              <button type="button" class="seg-btn split-preset-btn active" data-width="48vw">对半</button>
-              <button type="button" class="seg-btn split-preset-btn" data-width="60vw">宽屏</button>
-            </div>
-
             <div class="header-actions owner-only">
               <button id="btnShare" class="btn btn-quiet btn-sm" title="一键把最新标记同步更新到线上只读网址">
                 <span class="i" aria-hidden="true">🚀</span><span>同步到线上</span>
@@ -96,6 +92,7 @@
             <button class="seg-btn filter-pill" data-kind="spot"><span class="i" aria-hidden="true">⭐</span>重要地点 <span class="count" id="countSpot">0</span></button>
           </div>
           <div id="spotSubFilterBar" class="spot-subfilter hidden" aria-label="重要地点细分筛选"></div>
+          <div id="sortRow" class="sort-row"></div>
         </div>
 
         <div id="placeListContainer" class="place-list">
@@ -127,7 +124,7 @@
       </div>
 
       <!-- 右上角：底图 + 地铁 + 飞书 -->
-      <div class="map-top-controls">
+      <div class="map-top-controls" id="mapTopControls">
         <div class="seg glass style-seg-group" id="baseStyleGroup">
           <button class="seg-btn" data-style="minimal" title="只留道路水系绿地，最干净">极简</button>
           <button class="seg-btn active" data-style="minimal_building" title="去掉杂乱商铺文字，保留楼栋形状">楼栋</button>
@@ -135,6 +132,9 @@
           <button class="seg-btn" data-style="satellite" title="卫星航拍图（看工地、握手楼密度）">卫星</button>
         </div>
         <div class="map-top-row">
+          <button type="button" id="btnStyleToggle" class="glass-pill style-toggle-btn" title="切换底图" aria-label="切换底图">
+            <span class="i" aria-hidden="true">🗺️</span>
+          </button>
           <label class="glass-pill metro-toggle" title="显示 / 隐藏深圳地铁线">
             <span class="i" aria-hidden="true">🚇</span><span>地铁</span>
             <input type="checkbox" id="chkToggleMetro" checked />
@@ -164,6 +164,8 @@
 
       <!-- 地铁站卡片 -->
       <div id="metroStationPopup" class="floating-station-card glass hidden"></div>
+
+      <div id="toastContainer" class="toast-container" role="status" aria-live="polite"></div>
     </main>
 
     <!-- ==================== 右侧飞书文档（默认收起） ==================== -->
@@ -370,8 +372,6 @@
       <div class="lb-strip" id="lbStrip"></div>
     </div>
   </dialog>
-
-  <div id="toastContainer" class="toast-container" role="status" aria-live="polite"></div>
 
   <script type="module" src="./js/app.js"></script>
 </body>

@@ -75,6 +75,7 @@ export function getSpotCategoryMeta(item = {}) {
 }
 
 const COMPANY_COLOR = '#16161D';
+const MUTED_COLOR = '#9A9BA3';
 const ACCENT = '#2F6BFF';
 const BIKE_ROUTE_COLOR = '#12B886';
 const WALK_ROUTE_COLOR = '#8E8F98';
@@ -84,6 +85,139 @@ export function ebikeMinutes(distanceMeters) {
   const d = Number(distanceMeters);
   if (!Number.isFinite(d) || d <= 0) return null;
   return Math.max(2, Math.round(d / ((EBIKE_SPEED_KMH * 1000) / 60)));
+}
+
+// ==================== 通勤口径（地图标签 / 排序 / 列表共用同一口径，避免混比） ====================
+export const COMMUTE_MODES = {
+  ebike: { key: 'ebike', label: '小电驴', icon: 'i-scooter', tiers: [12, 18] },
+  bike: { key: 'bike', label: '自行车', icon: 'i-bike', tiers: [18, 28] },
+  transit: { key: 'transit', label: '地铁/公交', icon: 'i-metro', tiers: [35, 50] }
+};
+export const COMMUTE_MODE_ORDER = ['ebike', 'bike', 'transit'];
+
+export function commuteMinutes(commute, mode = 'ebike') {
+  if (!commute) return null;
+  let v = null;
+  if (mode === 'ebike') v = ebikeMinutes(commute.cycling?.distanceMeters);
+  else if (mode === 'bike') v = commute.cycling?.durationMin;
+  else v = commute.transit?.durationMin;
+  return Number.isFinite(v) ? v : null;
+}
+
+// 按交通方式分档（绿/橙/红），而不是所有方式共用一套阈值
+export function commuteTier(min, mode = 'ebike') {
+  if (!Number.isFinite(min)) return '';
+  const [good, ok] = (COMMUTE_MODES[mode] || COMMUTE_MODES.ebike).tiers;
+  return min <= good ? 't-good' : min <= ok ? 't-ok' : 't-far';
+}
+
+// 优先用指定口径；缺数据时退回其它口径并标记 fallback（地图上灰显）
+export function pickCommute(commute, mode = 'ebike') {
+  const own = commuteMinutes(commute, mode);
+  if (own != null) return { mode, min: own, fallback: false };
+  for (const m of COMMUTE_MODE_ORDER) {
+    const v = commuteMinutes(commute, m);
+    if (v != null) return { mode: m, min: v, fallback: true };
+  }
+  return null;
+}
+
+// ==================== 租金解析（含管理费/网费等杂费合计） ====================
+export function parseRentNumber(raw = '') {
+  const s = String(raw || '').replace(/,/g, '').trim();
+  if (!s) return null;
+  const mk = s.match(/^¥?\s*(\d+(?:\.\d+)?)\s*[kK千]/);
+  if (mk) return Math.round(Number(mk[1]) * 1000);
+  const m = s.match(/^¥?\s*(\d{3,5})(?!\d)/);
+  if (m) return Number(m[1]);
+  return null;
+}
+
+const FEE_WORDS = '(?:管理费|物业费|物业|网费|宽带费?|服务费|卫生费)';
+const EXTRA_FEE_RE = new RegExp(`(\\d{2,4})\\s*元?\\s*${FEE_WORDS}|${FEE_WORDS}\\s*[:：]?\\s*(\\d{2,4})`, 'g');
+
+export function parseRentTotal(raw = '') {
+  const s = String(raw || '').replace(/,/g, '');
+  const base = parseRentNumber(s);
+  if (!Number.isFinite(base)) return null;
+  let extra = 0;
+  for (const m of s.matchAll(EXTRA_FEE_RE)) {
+    const n = Number(m[1] || m[2]);
+    if (n > 0 && n < base) extra += n;
+  }
+  return { base, extra, total: base + extra };
+}
+
+function toYuan(numStr, unit = '') {
+  const n = Number(numStr);
+  if (!Number.isFinite(n)) return null;
+  return /[kK千]/.test(unit) ? Math.round(n * 1000) : n;
+}
+
+// 返回 [最低, 最高]（月租，已含识别到的杂费）；支持「2.5k-3.5k」「2500~3500」「3400 150管理费」
+export function rentBounds(raw = '') {
+  const s = String(raw || '').replace(/,/g, '').trim();
+  if (!s) return null;
+  const r = s.match(/^¥?\s*(\d+(?:\.\d+)?)\s*([kK千]?)\s*[-~～–至到]\s*(\d+(?:\.\d+)?)\s*([kK千]?)/);
+  if (r) {
+    const u = r[2] || r[4];
+    const a = toYuan(r[1], r[2] || u);
+    const b = toYuan(r[3], r[4] || u);
+    if (a >= 300 && b >= 300) return [Math.min(a, b), Math.max(a, b)];
+  }
+  const t = parseRentTotal(s);
+  return t && t.total >= 300 ? [t.total, t.total] : null;
+}
+
+export function formatK(n) {
+  return n >= 1000 ? `${Math.round(n / 10) / 100}k` : String(Math.round(n));
+}
+
+export function rentRangeOf(items = []) {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const it of items) {
+    const b = rentBounds(it?.price);
+    if (!b) continue;
+    min = Math.min(min, b[0]);
+    max = Math.max(max, b[1]);
+  }
+  return Number.isFinite(min) ? [min, max] : null;
+}
+
+export function compactRentText(range) {
+  if (!range) return '';
+  const [a, b] = range;
+  if (a === b) return `¥${formatK(a)}`;
+  if (a >= 1000 && b >= 1000) return `¥${formatK(a).replace('k', '')}–${formatK(b)}`;
+  return `¥${formatK(a)}–${formatK(b)}`;
+}
+
+// ==================== 看房状态 ====================
+export const PLACE_STATUS = {
+  like: { key: 'like', icon: '❤️', label: '心动' },
+  seen: { key: 'seen', icon: '✅', label: '已看' },
+  no: { key: 'no', icon: '🚫', label: '排除' }
+};
+export const STATUS_CYCLE = ['', 'like', 'seen', 'no'];
+
+export function placeStatus(p) {
+  return p && PLACE_STATUS[p.status] ? p.status : '';
+}
+
+// 小区整体状态：小区被排除或其下房源全部排除 → 排除；任一心动 → 心动
+export function groupStatus(area, houses = []) {
+  if (area && placeStatus(area) === 'no') return 'no';
+  const members = houses.length ? houses : area ? [area] : [];
+  if (members.length && members.every((h) => placeStatus(h) === 'no')) return 'no';
+  if ([area, ...houses].some((x) => x && placeStatus(x) === 'like')) return 'like';
+  return '';
+}
+
+// 计算价格区间时忽略已排除的房源（除非全部都被排除）
+export function livePriced(list = []) {
+  const alive = list.filter((x) => placeStatus(x) !== 'no');
+  return alive.length ? alive : list;
 }
 
 const REDUCED_MOTION = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -272,7 +406,7 @@ function normCommunityKey(str = '') {
     .toLowerCase();
 }
 
-function commonTitlePrefix(items = []) {
+export function commonTitlePrefix(items = []) {
   if (!items.length) return '';
   let prefix = cleanDisplayTitle(items[0].name).replace(/\(.*?\)|（.*?）/g, '').trim();
   for (let i = 1; i < items.length; i++) {
@@ -449,16 +583,65 @@ function scanAnchor(ring, side) {
   return [side === 'e' ? maxX : minX, mid];
 }
 
+// 外接矩形四角方向：取最贴近该角的真实顶点，避免旋转地块的外框角悬空
+function ringCorner(ring, side) {
+  const { minX, minY, maxX, maxY } = ringBBox(ring);
+  const w = maxX - minX || 1e-9;
+  const h = maxY - minY || 1e-9;
+  const sx = side.includes('e') ? 1 : -1;
+  const sy = side.includes('n') ? 1 : -1;
+  let best = ring[0];
+  let bestScore = -Infinity;
+  for (const [x, y] of ring) {
+    const score = (sx * (x - minX)) / w + (sy * (y - minY)) / h;
+    if (score > bestScore) {
+      bestScore = score;
+      best = [x, y];
+    }
+  }
+  return best;
+}
+
 const CANDIDATE_ANCHOR = {
   n: { anchor: 'bottom-center', dx: 0, dy: -4 },
   s: { anchor: 'top-center', dx: 0, dy: 4 },
   e: { anchor: 'middle-left', dx: 6, dy: 0 },
   w: { anchor: 'middle-right', dx: -6, dy: 0 },
+  ne: { anchor: 'bottom-left', dx: 2, dy: -2 },
+  nw: { anchor: 'bottom-right', dx: -2, dy: -2 },
+  se: { anchor: 'top-left', dx: 2, dy: 2 },
+  sw: { anchor: 'top-right', dx: -2, dy: 2 },
   pt: { anchor: 'middle-left', dx: -8, dy: 0 }
 };
 
+// 方位偏好：北 < 南 < 东西 < 四角
+const SIDE_BIAS = { n: 0, s: 1, e: 1.5, w: 1.5, ne: 2.5, nw: 2.5, se: 3, sw: 3, pt: 0 };
+const POS_CLASSES = ['pos-n', 'pos-s', 'pos-e', 'pos-w', 'pos-ne', 'pos-nw', 'pos-se', 'pos-sw'];
+const LV_CLASSES = ['lv-1', 'lv-2', 'lv-3'];
+
 function rectsOverlap(a, b, pad = 2) {
   return a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
+}
+
+function overlapArea(a, b) {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
+function partsBBox(parts) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const rings of parts) {
+    const b = ringBBox(rings[0]);
+    minX = Math.min(minX, b.minX);
+    minY = Math.min(minY, b.minY);
+    maxX = Math.max(maxX, b.maxX);
+    maxY = Math.max(maxY, b.maxY);
+  }
+  return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null;
 }
 
 function pxXY(px) {
@@ -480,10 +663,13 @@ export class RentMapEngine {
 
     this.metroPolylines = [];
     this.metroCasings = [];
+    this.metroLines = [];
     this.stationItems = [];
     this.metroLoaded = false;
     this.metroVisible = true;
     this.metroWeightBucket = null;
+    this.metroNearLines = null;
+    this.metroFocusKey = null;
 
     this.placeLayers = new Map();
     this.companyLayer = null;
@@ -501,6 +687,11 @@ export class RentMapEngine {
     this.selectedId = null;
     this.selectedClusterId = null;
     this.hoverId = null;
+    this.focusLayer = null;
+    this.commuteMode = 'ebike';
+    this.previewOverlay = null;
+    this.previewTimer = 0;
+    this.canHover = window.matchMedia?.('(hover: hover)').matches ?? true;
     this.labelScale = 1;
     this.layoutTimer = null;
     this.breathRaf = 0;
@@ -650,6 +841,7 @@ export class RentMapEngine {
     this.renderMetroData(linesData);
     this.metroLoaded = true;
     this.setMetroVisible(this.metroVisible);
+    if (this.focusLayer) this.focusMetroNear(this.focusLayer.place.lng, this.focusLayer.place.lat);
     this.scheduleLabelLayout();
   }
 
@@ -709,6 +901,7 @@ export class RentMapEngine {
       });
       this.metroCasings.push(casing);
       this.metroPolylines.push(polyline);
+      this.metroLines.push({ short: line.short, casing, polyline });
 
       for (const st of line.stops || []) {
         if (!Number.isFinite(Number(st.lng)) || !Number.isFinite(Number(st.lat))) continue;
@@ -745,7 +938,17 @@ export class RentMapEngine {
         this.callbacks.onMetroStationClick?.(st);
       });
       markers.push(marker);
-      this.stationItems.push({ marker, el, nameEl: el.querySelector('.metro-name'), isTransfer, lng: st.lng, lat: st.lat });
+      this.stationItems.push({
+        marker,
+        el,
+        nameEl: el.querySelector('.metro-name'),
+        name: st.name,
+        lines: st.lines.map((l) => l.short),
+        isTransfer,
+        near: false,
+        lng: st.lng,
+        lat: st.lat
+      });
     }
     this.map.add(markers);
     this.updateMetroStationLabels();
@@ -756,24 +959,77 @@ export class RentMapEngine {
     if (!this.map) return;
     const z = this.map.getZoom();
     for (const st of this.stationItems) {
-      st.el.classList.toggle('show-label', st.isTransfer ? z >= 12.3 : z >= 13.5);
+      st.el.classList.toggle('show-label', st.near ? z >= 11.8 : st.isTransfer ? z >= 12.3 : z >= 13.5);
       st.el.classList.toggle('is-far', z < 12.2);
     }
   }
 
   updateMetroWeights() {
-    if (!this.map || this.metroPolylines.length === 0) return;
+    if (!this.map || this.metroLines.length === 0) return;
     const z = this.map.getZoom();
     const bucket = z < 11.5 ? 0 : z < 15 ? 1 : 2;
     if (bucket === this.metroWeightBucket) return;
     this.metroWeightBucket = bucket;
+    this.applyMetroStyle();
+  }
+
+  // 选中某地块时：仅「800m 内有站」的线路保持饱和并加粗，其余线路淡出
+  applyMetroStyle() {
+    if (!this.metroLines.length) return;
+    const bucket = this.metroWeightBucket ?? 1;
     const [casingW, lineW] = [
       [3.6, 1.8],
       [5.2, 2.8],
       [6.6, 3.6]
     ][bucket];
-    this.metroCasings.forEach((pl) => pl.setOptions({ strokeWeight: casingW }));
-    this.metroPolylines.forEach((pl) => pl.setOptions({ strokeWeight: lineW }));
+    const near = this.metroNearLines;
+    for (const ml of this.metroLines) {
+      const isNear = Boolean(near && near.has(ml.short));
+      const dim = Boolean(near && !isNear);
+      ml.casing.setOptions({ strokeWeight: isNear ? casingW + 1.6 : casingW, strokeOpacity: dim ? 0.35 : 0.92 });
+      ml.polyline.setOptions({
+        strokeWeight: isNear ? lineW + 1.2 : lineW,
+        strokeOpacity: dim ? 0.2 : isNear ? 0.98 : 0.88
+      });
+    }
+  }
+
+  focusMetroNear(lng, lat) {
+    if (!this.stationItems.length) return;
+    const key = `${lng},${lat}`;
+    if (this.metroFocusKey === key) return;
+    this.metroFocusKey = key;
+    const near = new Set();
+    for (const st of this.stationItems) {
+      const d = distanceMeters(lng, lat, st.lng, st.lat);
+      st.near = d <= 800;
+      st.el.classList.toggle('is-near', st.near);
+      st.el.classList.toggle('is-dim', !st.near);
+      if (st.near) {
+        st.lines.forEach((s) => near.add(s));
+        // 直线距离 × 1.25 绕路系数 ÷ 72 m/分（与步行圈口径一致）
+        const walk = Math.max(1, Math.round((d * 1.25) / 72));
+        st.nameEl.textContent = `${st.name} · 步行≈${walk}′`;
+      } else {
+        st.nameEl.textContent = st.name;
+      }
+    }
+    this.metroNearLines = near;
+    this.applyMetroStyle();
+    this.updateMetroStationLabels();
+  }
+
+  clearMetroFocus() {
+    if (this.metroFocusKey === null) return;
+    this.metroFocusKey = null;
+    this.metroNearLines = null;
+    for (const st of this.stationItems) {
+      if (st.near) st.nameEl.textContent = st.name;
+      st.near = false;
+      st.el.classList.remove('is-near', 'is-dim');
+    }
+    this.applyMetroStyle();
+    this.updateMetroStationLabels();
   }
 
   setMetroVisible(visible) {
@@ -793,12 +1049,17 @@ export class RentMapEngine {
       this.containerEl.style.setProperty('--label-scale', String(scale));
     }
     this.containerEl.classList.toggle('zoom-far-hide-labels', z < 11.3);
+    this.containerEl.classList.toggle('zoom-meta-level', z >= 13.6);
     this.containerEl.classList.toggle('zoom-detail-level', z >= 14.6);
     this.containerEl.classList.toggle('zoom-nearby-detail', z >= 16);
     this.updateMetroWeights();
   }
 
   // ==================== 地块多边形 + 外置标注（自动合并同小区区域与房源，零重影） ====================
+  setCommuteMode(mode) {
+    if (COMMUTE_MODES[mode]) this.commuteMode = mode;
+  }
+
   entrySignature(entry) {
     const p = entry.primary;
     const b = entry.boundary;
@@ -818,14 +1079,45 @@ export class RentMapEngine {
       b?.source,
       entry.commute?.cycling?.distanceMeters,
       entry.commute?.cycling?.durationMin,
-      entry.commute?.transit?.durationMin
+      entry.commute?.transit?.durationMin,
+      entry.priceText,
+      entry.status,
+      this.commuteMode
     ]);
   }
 
+  // 地图标签第二行所需的「租金区间 + 看房状态」
+  entryExtras(area, houses = []) {
+    const range = rentRangeOf(livePriced(houses));
+    const priceText = compactRentText(range) || (area ? compactRentText(rentBounds(area.price)) : '');
+    return { priceText, status: groupStatus(area, houses) };
+  }
+
   buildMapEntries(places = [], filterKind = 'all', spotSubFilter = 'all') {
-    const { areas, houseToArea, areaToHouses, orphanClusters } = groupCommunityPlaces(places);
+    const { areas, areaToHouses, orphanClusters } = groupCommunityPlaces(places);
     const valid = (places || []).filter((p) => p && Number.isFinite(Number(p.lng)) && Number.isFinite(Number(p.lat)));
     const entries = [];
+
+    const orphanEntry = (grp) => {
+      const h0 = grp[0];
+      const multi = grp.length > 1;
+      const cid = multi ? `cluster_h_${h0.id}` : null;
+      const prefix = multi ? commonTitlePrefix(grp) : '';
+      return {
+        id: multi ? cid : h0.id,
+        clusterId: cid,
+        primary: h0,
+        visualKind: 'house',
+        displayName: shortMapLabel(prefix || h0.name, 13),
+        shortName: shortMapLabel(prefix || h0.name, 6),
+        fullTitle: prefix || cleanDisplayTitle(h0.name),
+        houseCount: multi ? grp.length : 0,
+        memberIds: new Set(grp.map((h) => h.id)),
+        boundary: grp.find((h) => h.boundary)?.boundary || null,
+        commute: grp.find((h) => h.commute)?.commute || null,
+        ...this.entryExtras(null, grp)
+      };
+    };
 
     if (filterKind === 'all' || filterKind === 'area') {
       for (const a of areas) {
@@ -838,34 +1130,19 @@ export class RentMapEngine {
           primary: a,
           visualKind: 'area',
           displayName: shortMapLabel(a.name, 14),
+          shortName: shortMapLabel(a.name, 6),
           fullTitle: cleanDisplayTitle(a.name),
           houseCount: children.length,
           memberIds: new Set(merged ? [a.id, ...children.map((h) => h.id)] : [a.id]),
           boundary: a.boundary || children.find((h) => h.boundary)?.boundary || null,
-          commute: a.commute || children.find((h) => h.commute)?.commute || null
+          commute: a.commute || children.find((h) => h.commute)?.commute || null,
+          ...this.entryExtras(a, children)
         });
       }
     }
 
     if (filterKind === 'all') {
-      for (const grp of orphanClusters) {
-        const h0 = grp[0];
-        const multi = grp.length > 1;
-        const cid = multi ? `cluster_h_${h0.id}` : null;
-        const prefix = multi ? commonTitlePrefix(grp) : '';
-        entries.push({
-          id: multi ? cid : h0.id,
-          clusterId: cid,
-          primary: h0,
-          visualKind: 'house',
-          displayName: shortMapLabel(prefix || h0.name, 13),
-          fullTitle: prefix || cleanDisplayTitle(h0.name),
-          houseCount: multi ? grp.length : 0,
-          memberIds: new Set(grp.map((h) => h.id)),
-          boundary: grp.find((h) => h.boundary)?.boundary || null,
-          commute: grp.find((h) => h.commute)?.commute || null
-        });
-      }
+      for (const grp of orphanClusters) entries.push(orphanEntry(grp));
     } else if (filterKind === 'house') {
       // 「具体房子」筛选下：同一小区的 2 套及以上房源在地图上也合并成 1 个翡翠绿地块 + 🏠N套
       for (const a of areas) {
@@ -879,11 +1156,13 @@ export class RentMapEngine {
             primary: h,
             visualKind: 'house',
             displayName: shortMapLabel(h.name, 13),
+            shortName: shortMapLabel(h.name, 6),
             fullTitle: cleanDisplayTitle(h.name),
             houseCount: 0,
             memberIds: new Set([h.id]),
             boundary: h.boundary || a.boundary || null,
-            commute: h.commute || a.commute || null
+            commute: a.commute || h.commute || null,
+            ...this.entryExtras(a, [h])
           });
         } else {
           const cid = `cluster_${a.id}`;
@@ -893,32 +1172,17 @@ export class RentMapEngine {
             primary: children[0],
             visualKind: 'house',
             displayName: shortMapLabel(a.name, 14),
+            shortName: shortMapLabel(a.name, 6),
             fullTitle: cleanDisplayTitle(a.name),
             houseCount: children.length,
             memberIds: new Set(children.map((h) => h.id)),
             boundary: a.boundary || children.find((h) => h.boundary)?.boundary || null,
-            commute: a.commute || children.find((h) => h.commute)?.commute || null
+            commute: a.commute || children.find((h) => h.commute)?.commute || null,
+            ...this.entryExtras(a, children)
           });
         }
       }
-      for (const grp of orphanClusters) {
-        const h0 = grp[0];
-        const multi = grp.length > 1;
-        const cid = multi ? `cluster_h_${h0.id}` : null;
-        const prefix = multi ? commonTitlePrefix(grp) : '';
-        entries.push({
-          id: multi ? cid : h0.id,
-          clusterId: cid,
-          primary: h0,
-          visualKind: 'house',
-          displayName: shortMapLabel(prefix || h0.name, 13),
-          fullTitle: prefix || cleanDisplayTitle(h0.name),
-          houseCount: multi ? grp.length : 0,
-          memberIds: new Set(grp.map((h) => h.id)),
-          boundary: grp.find((h) => h.boundary)?.boundary || null,
-          commute: grp.find((h) => h.commute)?.commute || null
-        });
-      }
+      for (const grp of orphanClusters) entries.push(orphanEntry(grp));
     }
 
     if (filterKind === 'all' || filterKind === 'spot') {
@@ -931,11 +1195,14 @@ export class RentMapEngine {
           primary: p,
           visualKind: 'spot',
           displayName: shortMapLabel(p.name, 15),
+          shortName: shortMapLabel(p.name, 6),
           fullTitle: cleanDisplayTitle(p.name),
           houseCount: 0,
           memberIds: new Set([p.id]),
           boundary: null,
-          commute: null
+          commute: null,
+          priceText: '',
+          status: placeStatus(p)
         });
       }
     }
@@ -943,12 +1210,13 @@ export class RentMapEngine {
     return entries;
   }
 
-  buildPolygonSet(parts, color, { estimate = false, cursor = 'pointer' } = {}) {
+  buildPolygonSet(parts, color, { estimate = false, muted = false, cursor = 'pointer' } = {}) {
     const set = { halos: [], casings: [], polygons: [] };
+    const c = muted ? MUTED_COLOR : color;
     for (const rings of parts) {
       const path = rings.length === 1 ? rings[0] : rings;
       set.halos.push(
-        new this.AMap.Polygon({ path, strokeColor: color, strokeWeight: 12, strokeOpacity: 0, fillOpacity: 0, zIndex: 24, bubble: true })
+        new this.AMap.Polygon({ path, strokeColor: c, strokeWeight: 12, strokeOpacity: 0, fillOpacity: 0, zIndex: 24, bubble: true })
       );
       set.casings.push(
         new this.AMap.Polygon({ path, strokeColor: '#ffffff', strokeWeight: 4, strokeOpacity: 0.9, fillOpacity: 0, zIndex: 25, bubble: true })
@@ -956,13 +1224,13 @@ export class RentMapEngine {
       set.polygons.push(
         new this.AMap.Polygon({
           path,
-          strokeColor: color,
+          strokeColor: c,
           strokeWeight: 1.6,
           strokeOpacity: 0.92,
-          strokeStyle: estimate ? 'dashed' : 'solid',
+          strokeStyle: estimate || muted ? 'dashed' : 'solid',
           strokeDasharray: [6, 4],
-          fillColor: color,
-          fillOpacity: estimate ? 0.06 : 0.1,
+          fillColor: c,
+          fillOpacity: muted ? 0.03 : estimate ? 0.06 : 0.1,
           zIndex: 26,
           cursor
         })
@@ -974,7 +1242,10 @@ export class RentMapEngine {
   makeLabelCandidates(parts, lng, lat) {
     if (!parts.length) return [{ side: 'pt', pos: [lng, lat] }];
     const ring = mainOuterRing(parts, lng, lat);
-    return ['n', 's', 'e', 'w'].map((side) => ({ side, pos: scanAnchor(ring, side) }));
+    return [
+      ...['n', 's', 'e', 'w'].map((side) => ({ side, pos: scanAnchor(ring, side) })),
+      ...['ne', 'nw', 'se', 'sw'].map((side) => ({ side, pos: ringCorner(ring, side) }))
+    ];
   }
 
   createLabelMarker(el, candidates, zIndex) {
@@ -996,21 +1267,27 @@ export class RentMapEngine {
     const parts = !isSpot ? getBoundaryParts(entry.boundary) : [];
     const hasPoly = parts.length > 0;
     const estimate = hasPoly && boundaryConfidence(entry.boundary) === 'estimate';
+    const muted = entry.status === 'no';
     const layer = {
       id: entry.id,
       clusterId: entry.clusterId,
       memberIds: entry.memberIds,
       visualKind: entry.visualKind,
       houseCount: entry.houseCount,
+      status: entry.status,
+      commute: entry.commute,
       place: p,
       sig,
       meta,
       hasPoly,
       estimate,
+      muted,
+      bboxLL: hasPoly ? partsBBox(parts) : null,
       halos: [],
       casings: [],
       polygons: [],
-      candIdx: 0
+      candIdx: 0,
+      lvl: 0
     };
 
     const handleClick = (e) => {
@@ -1028,7 +1305,7 @@ export class RentMapEngine {
     const hoverTarget = entry.clusterId || p.id;
 
     if (hasPoly) {
-      Object.assign(layer, this.buildPolygonSet(parts, meta.color, { estimate }));
+      Object.assign(layer, this.buildPolygonSet(parts, meta.color, { estimate, muted }));
       for (const poly of layer.polygons) {
         poly.on('click', (e) => handleClick(e));
         poly.on('mouseover', () => this.callbacks.onHoverPlace?.(hoverTarget));
@@ -1037,39 +1314,53 @@ export class RentMapEngine {
       this.map.add([...layer.halos, ...layer.casings, ...layer.polygons]);
     }
 
-    const bikeMin = entry.commute?.cycling?.durationMin;
-    const ebikeMin = ebikeMinutes(entry.commute?.cycling?.distanceMeters);
-    const transitMin = entry.commute?.transit?.durationMin;
-    let sub = '';
-    if (!isSpot) {
-      const pair = ebikeMin ? ['i-scooter', ebikeMin] : bikeMin ? ['i-bike', bikeMin] : transitMin ? ['i-metro', transitMin] : null;
-      if (pair) {
-        const t = `${pair[1]}分`;
-        sub = `<span class="halo-sub">${icon(pair[0])}<span class="halo-sub-text" data-text="${t}">${t}</span></span>`;
-      }
+    // 第二行「决策信息」：统一口径的通勤分钟（按方式分档着色）+ 租金区间
+    const pick = !isSpot ? pickCommute(entry.commute, this.commuteMode) : null;
+    const bits = [];
+    if (pick) {
+      const t = `${pick.min}′`;
+      const modeMeta = COMMUTE_MODES[pick.mode];
+      const cls = pick.fallback ? 'is-fallback' : commuteTier(pick.min, pick.mode);
+      bits.push(
+        `<span class="hl-commute ${cls}" title="${escapeHtml(modeMeta.label)}去公司约 ${pick.min} 分钟${
+          pick.fallback ? '（缺当前口径数据）' : ''
+        }">${icon(modeMeta.icon)}<span class="halo-sub-text">${t}</span></span>`
+      );
     }
+    if (!isSpot && entry.priceText) bits.push(`<span class="hl-price halo-sub-text">${escapeHtml(entry.priceText)}</span>`);
+    const line2 = bits.length ? `<span class="halo-sub hl-line2">${bits.join('<span class="hl-dot halo-sub-text">·</span>')}</span>` : '';
+    const miniText = pick ? `${pick.min}′` : '';
 
     const houseBadge =
       entry.houseCount > 0
-        ? `<span class="halo-house-badge" title="该小区已记录 ${entry.houseCount} 套具体房源">${icon('i-house')}<span class="halo-house-num">${entry.houseCount}套</span></span>`
+        ? `<span class="halo-house-badge">${icon('i-house')}<span class="halo-house-num">${entry.houseCount}</span></span>`
         : '';
+    const statusGlyph = entry.status === 'like' ? `<span class="hl-status">${icon(PLACE_STATUS.like.icon)}</span>` : '';
 
     const el = document.createElement('div');
-    el.className = `halo-map-label kind-${entry.visualKind} ${hasPoly ? 'pos-n' : 'is-point-only'}`;
-    el.style.setProperty('--label-color', meta.ink);
+    el.className = `halo-map-label kind-${entry.visualKind} ${hasPoly ? 'pos-n' : 'is-point-only'}${muted ? ' st-no' : ''}${
+      entry.status === 'like' ? ' st-like' : ''
+    }`;
+    el.style.setProperty('--label-color', muted ? '#8E8F98' : meta.ink);
     el.style.setProperty('--spot-color', meta.color);
-    el.title = entry.houseCount > 0 ? `${entry.fullTitle}（共 ${entry.houseCount} 套具体房源，点击查看对比）` : entry.fullTitle;
     const name = escapeHtml(entry.displayName);
+    const shortName = escapeHtml(entry.shortName || entry.displayName);
     const pointLead = isSpot
       ? `<span class="spot-map-glyph" title="${escapeHtml(meta.label)}">${icon(meta.icon)}</span>`
-      : `<span class="point-only-dot" style="background:${meta.color}"></span>`;
-    el.innerHTML = `${hasPoly ? '' : pointLead}<span class="halo-text" data-text="${name}">${name}</span>${houseBadge}${sub}`;
+      : `<span class="point-only-dot" style="background:${muted ? MUTED_COLOR : meta.color}"></span>`;
+    el.innerHTML = `<span class="hl-line1">${hasPoly ? '' : pointLead}${statusGlyph}<span class="halo-text"><span class="nm-full">${name}</span><span class="nm-short">${shortName}</span></span>${houseBadge}</span>${line2}${
+      miniText ? `<span class="hl-mini halo-sub-text">${miniText}</span>` : ''
+    }`;
     el.addEventListener('mouseenter', () => this.callbacks.onHoverPlace?.(hoverTarget));
     el.addEventListener('mouseleave', () => this.callbacks.onHoverPlace?.(null));
 
-    layer.hasSub = Boolean(sub);
     layer.labelEl = el;
-    layer.subEl = el.querySelector('.halo-sub');
+    layer.line1El = el.querySelector('.hl-line1');
+    layer.line2El = el.querySelector('.hl-line2');
+    layer.nameEl = el.querySelector('.nm-full');
+    layer.nameLen = Math.max(1, entry.displayName.length);
+    layer.shortLen = Math.max(1, (entry.shortName || entry.displayName).length);
+    layer.miniLen = miniText.length;
     layer.candidates = this.makeLabelCandidates(parts, p.lng, p.lat);
     layer.label = this.createLabelMarker(el, layer.candidates, 120);
     layer.label.on('click', () => handleClick(null));
@@ -1101,13 +1392,22 @@ export class RentMapEngine {
         existing.place = entry.primary;
         existing.memberIds = entry.memberIds;
         existing.clusterId = entry.clusterId;
+        existing.commute = entry.commute;
         continue;
       }
       if (existing) this.removeLayer(existing);
       this.placeLayers.set(entry.id, this.buildPlaceLayer(entry, sig));
     }
-    for (const layer of this.placeLayers.values()) this.applyLayerStyle(layer);
+    this.refreshFocus();
     this.scheduleLabelLayout(true);
+  }
+
+  findLayer(id) {
+    if (!id) return null;
+    for (const layer of this.placeLayers.values()) {
+      if (layer.id === id || layer.clusterId === id || layer.memberIds?.has(id)) return layer;
+    }
+    return null;
   }
 
   isLayerSelected(layer) {
@@ -1126,35 +1426,53 @@ export class RentMapEngine {
     if (!layer) return;
     const sel = this.isLayerSelected(layer);
     const hov = this.isLayerHovered(layer);
-    const baseFill = layer.estimate ? 0.06 : 0.1;
+    // 有选中对象时，其余地块整体退后一层（悬停的除外）
+    const dim = Boolean(this.focusLayer) && !sel && !hov;
+    const baseFill = layer.muted ? 0.03 : layer.estimate ? 0.06 : 0.1;
     layer.polygons.forEach((pg) =>
       pg.setOptions({
         strokeWeight: sel ? 2.6 : hov ? 2.2 : 1.6,
-        fillOpacity: sel ? 0.22 : hov ? 0.18 : baseFill,
+        strokeOpacity: dim ? 0.42 : 0.92,
+        fillOpacity: sel ? 0.22 : hov ? 0.18 : dim ? Math.min(baseFill, 0.04) : baseFill,
         zIndex: sel ? 46 : hov ? 44 : 26
       })
     );
-    layer.casings.forEach((pg) => pg.setOptions({ strokeWeight: sel ? 5.5 : hov ? 5 : 4, zIndex: sel ? 45 : hov ? 43 : 25 }));
+    layer.casings.forEach((pg) =>
+      pg.setOptions({ strokeWeight: sel ? 5.5 : hov ? 5 : 4, strokeOpacity: dim ? 0.45 : 0.9, zIndex: sel ? 45 : hov ? 43 : 25 })
+    );
     layer.halos.forEach((pg) =>
       pg.setOptions({ strokeOpacity: sel ? 0.16 : hov ? 0.08 : 0, strokeWeight: 12, zIndex: sel ? 44 : hov ? 42 : 24 })
     );
     if (layer.labelEl) {
       layer.labelEl.classList.toggle('is-selected', sel);
       layer.labelEl.classList.toggle('is-hover', hov && !sel);
+      layer.labelEl.classList.toggle('is-dim', dim);
     }
-    layer.label?.setzIndex(sel ? 170 : hov ? 165 : layer.isCompany ? 160 : 120);
+    layer.label?.setzIndex(sel ? 170 : hov ? 165 : layer.isCompany ? 160 : dim ? 110 : 120);
+  }
+
+  // 重新计算「聚焦对象」：样式 + 附近地铁线/站点
+  refreshFocus() {
+    let active = null;
+    for (const layer of this.placeLayers.values()) {
+      if (this.isLayerSelected(layer)) {
+        active = layer;
+        break;
+      }
+    }
+    this.focusLayer = active;
+    for (const layer of this.placeLayers.values()) this.applyLayerStyle(layer);
+    if (active) this.focusMetroNear(active.place.lng, active.place.lat);
+    else this.clearMetroFocus();
+    return active;
   }
 
   setSelection(selectedId, selectedClusterId = null) {
     if (this.selectedId === selectedId && this.selectedClusterId === selectedClusterId) return;
     this.selectedId = selectedId;
     this.selectedClusterId = selectedClusterId;
-    let activeLayer = null;
-    for (const layer of this.placeLayers.values()) {
-      this.applyLayerStyle(layer);
-      if (this.isLayerSelected(layer)) activeLayer = layer;
-    }
-    if (activeLayer) this.startBreath(activeLayer);
+    const active = this.refreshFocus();
+    if (active) this.startBreath(active);
     this.scheduleLabelLayout(true);
   }
 
@@ -1162,11 +1480,39 @@ export class RentMapEngine {
     this.setSelection(id, null);
   }
 
+  // 悬停只改样式与层级，不重排其它标签（避免邻居标签被挤走、来回跳）
   setHoverId(id) {
     if (this.hoverId === id) return;
     this.hoverId = id;
     for (const layer of this.placeLayers.values()) this.applyLayerStyle(layer);
-    this.scheduleLabelLayout();
+    clearTimeout(this.previewTimer);
+    this.clearRoutePreview();
+    if (id && this.canHover) this.previewTimer = setTimeout(() => this.showRoutePreview(id), 160);
+  }
+
+  // 悬停 160ms 后用已缓存的骑行路径画一条极淡的预览线（零接口请求）
+  showRoutePreview(id) {
+    if (!this.ready || this.commuteOverlays.length || this.hoverId !== id) return;
+    const path = this.findLayer(id)?.commute?.cycling?.path;
+    if (!Array.isArray(path) || path.length < 2) return;
+    this.previewOverlay = new this.AMap.Polyline({
+      path,
+      strokeColor: BIKE_ROUTE_COLOR,
+      strokeWeight: 3.5,
+      strokeOpacity: 0.42,
+      strokeStyle: 'dashed',
+      strokeDasharray: [8, 6],
+      lineJoin: 'round',
+      lineCap: 'round',
+      zIndex: 80,
+      bubble: true
+    });
+    this.map.add(this.previewOverlay);
+  }
+
+  clearRoutePreview() {
+    if (this.previewOverlay && this.map) this.map.remove(this.previewOverlay);
+    this.previewOverlay = null;
   }
 
   // 选中后光晕「呼吸」两个周期再静止
@@ -1215,7 +1561,8 @@ export class RentMapEngine {
       pg.setOptions({ strokeWeight: 2, fillOpacity: 0.07 });
       pg.on('click', (e) => {
         if (this.pickMode) return this.handleMapClick(e);
-        this.panTo(company.lng, company.lat, 15.2);
+        this.callbacks.onMapBlankClick?.();
+        if (this.map.getZoom() < 14) this.panTo(company.lng, company.lat, 15.2);
       });
     });
     this.map.add([...set.casings, ...set.polygons]);
@@ -1228,7 +1575,7 @@ export class RentMapEngine {
     const label = this.createLabelMarker(el, candidates, 160);
     label.on('click', () => {
       if (this.pickMode) return;
-      this.panTo(company.lng, company.lat, 15.2);
+      this.panTo(company.lng, company.lat, Math.max(this.map.getZoom(), 15.2));
     });
     this.map.add(label);
 
@@ -1243,12 +1590,13 @@ export class RentMapEngine {
       labelEl: el,
       candidates,
       candIdx: 0,
-      hasSub: false
+      lvl: 0,
+      bboxLL: partsBBox(parts)
     };
     this.scheduleLabelLayout(true);
   }
 
-  // ==================== 标注防重叠：贪心避让 ====================
+  // ==================== 标注防重叠：代价函数避让 + 逐级降级 ====================
   scheduleLabelLayout(immediate = false) {
     clearTimeout(this.layoutTimer);
     this.layoutTimer = setTimeout(() => this.layoutLabels(), immediate ? 0 : 60);
@@ -1266,23 +1614,43 @@ export class RentMapEngine {
         return { x: x + 6, y: y - h / 2, w, h };
       case 'w':
         return { x: x - 6 - w, y: y - h / 2, w, h };
+      case 'ne':
+        return { x: x + 2, y: y - 2 - h, w, h };
+      case 'nw':
+        return { x: x - 2 - w, y: y - 2 - h, w, h };
+      case 'se':
+        return { x: x + 2, y: y + 2, w, h };
+      case 'sw':
+        return { x: x - 2 - w, y: y + 2, w, h };
       default:
         return { x: x - 8, y: y - h / 2, w, h };
     }
   }
 
-  applyCandidate(layer, idx) {
-    if (layer.candIdx === idx) return;
-    layer.candIdx = idx;
-    const c = layer.candidates[idx];
-    const a = CANDIDATE_ANCHOR[c.side];
-    layer.label.setPosition(c.pos);
-    layer.label.setAnchor?.(a.anchor);
-    layer.label.setOffset(new this.AMap.Pixel(a.dx, a.dy));
-    if (c.side !== 'pt') {
-      layer.labelEl.classList.remove('pos-n', 'pos-s', 'pos-e', 'pos-w');
-      layer.labelEl.classList.add(`pos-${c.side}`);
+  applyCandidate(layer, idx, lvl = 0) {
+    if (layer.candIdx !== idx) {
+      layer.candIdx = idx;
+      const c = layer.candidates[idx];
+      const a = CANDIDATE_ANCHOR[c.side];
+      layer.label.setPosition(c.pos);
+      layer.label.setAnchor?.(a.anchor);
+      layer.label.setOffset(new this.AMap.Pixel(a.dx, a.dy));
+      if (c.side !== 'pt') {
+        layer.labelEl.classList.remove(...POS_CLASSES);
+        layer.labelEl.classList.add(`pos-${c.side}`);
+      }
     }
+    layer.lvl = lvl;
+    layer.labelEl.classList.remove(...LV_CLASSES);
+    if (lvl > 0) layer.labelEl.classList.add(`lv-${lvl}`);
+  }
+
+  screenRectOfBBox(bb) {
+    if (!bb) return null;
+    const [x1, y1] = pxXY(this.map.lngLatToContainer([bb.minX, bb.maxY]));
+    const [x2, y2] = pxXY(this.map.lngLatToContainer([bb.maxX, bb.minY]));
+    if (!Number.isFinite(x1) || !Number.isFinite(x2)) return null;
+    return { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
   }
 
   layoutLabels() {
@@ -1291,34 +1659,70 @@ export class RentMapEngine {
     const W = this.containerEl.clientWidth;
     const H = this.containerEl.clientHeight;
     const farHide = z < 11.3;
+    const onScreen = (r) => r && r.x < W + 40 && r.x + r.w > -40 && r.y < H + 40 && r.y + r.h > -40;
 
-    // —— 1) 收集并按优先级排序 ——
+    // —— 1) 收集并按优先级排序（看房状态：心动加权、排除最先让位） ——
     const items = [];
     if (this.companyLayer) items.push({ layer: this.companyLayer, pri: 200 });
     for (const layer of this.placeLayers.values()) {
       const sel = this.isLayerSelected(layer);
-      const hov = this.isLayerHovered(layer);
       if (farHide && !sel) continue;
-      const basePri = layer.houseCount > 0 ? 68 : { house: 60, area: 50, spot: 40 }[layer.visualKind || layer.place.kind] || 40;
-      items.push({ layer, pri: sel ? 300 : hov ? 250 : basePri });
+      let pri = layer.houseCount > 0 ? 68 : { house: 60, area: 50, spot: 40 }[layer.visualKind || layer.place.kind] || 40;
+      if (layer.status === 'like') pri += 15;
+      if (layer.status === 'no') pri -= 30;
+      items.push({ layer, pri: sel ? 300 : pri });
     }
     items.sort((a, b) => b.pri - a.pri);
 
-    // —— 2) 统一写：复位 ——
-    for (const { layer } of items) layer.labelEl.classList.remove('is-collided', 'no-sub');
+    // —— 2) 统一写：复位（降级 class 先去掉才能量到完整尺寸） ——
+    for (const { layer } of items) layer.labelEl.classList.remove('is-collided', ...LV_CLASSES);
     const stations = this.metroVisible ? this.stationItems.filter((s) => s.el.classList.contains('show-label')) : [];
     for (const s of stations) s.el.classList.remove('is-collided');
 
-    // —— 3) 统一读：尺寸 ——
+    // —— 3) 统一读：尺寸（offsetWidth 不受 transform 影响，需乘缩放系数） ——
     for (const it of items) {
       const L = it.layer;
-      const boost = it.pri >= 250 && !L.isCompany ? 1.06 : 1;
-      const k = this.labelScale * boost;
-      it.w = L.labelEl.offsetWidth * k;
-      it.h = L.labelEl.offsetHeight * k;
-      const subW = L.subEl && L.subEl.offsetWidth ? (L.subEl.offsetWidth + 5) * k : 0;
-      it.nameW = it.w - subW;
-      it.canDropSub = subW > 0;
+      const k = this.labelScale * (it.pri >= 300 && !L.isCompany ? 1.06 : 1);
+      const l1w = (L.line1El ? L.line1El.offsetWidth : L.labelEl.offsetWidth) * k;
+      const l1h = (L.line1El ? L.line1El.offsetHeight : L.labelEl.offsetHeight) * k;
+      const l2w = (L.line2El?.offsetWidth || 0) * k;
+      const l2h = (L.line2El?.offsetHeight || 0) * k;
+      const nameW = (L.nameEl?.offsetWidth || 0) * k;
+      const levels = [{ lvl: 0, w: Math.max(l1w, l2w), h: l1h + l2h }];
+      if (it.pri < 300 && !L.isCompany) {
+        if (l2h > 0) levels.push({ lvl: 1, w: l1w, h: l1h });
+        if (L.shortLen && L.shortLen < L.nameLen) {
+          levels.push({ lvl: 2, w: l1w - nameW + (nameW * L.shortLen) / L.nameLen, h: l1h });
+        }
+        if (L.hasPoly && L.miniLen) levels.push({ lvl: 3, w: (L.miniLen * 6.6 + 4) * k, h: 14 * k });
+      }
+      it.levels = levels;
+    }
+
+    // 障碍物：其它地块（屏幕外接框）、公司地块、地铁站圆点
+    const polyObstacles = [];
+    for (const layer of this.placeLayers.values()) {
+      if (!layer.bboxLL) continue;
+      const r = this.screenRectOfBBox(layer.bboxLL);
+      if (onScreen(r)) polyObstacles.push({ layer, r, weight: layer.muted ? 7 : 14 });
+    }
+    if (this.companyLayer?.bboxLL) {
+      const r = this.screenRectOfBBox(this.companyLayer.bboxLL);
+      if (onScreen(r)) polyObstacles.push({ layer: this.companyLayer, r, weight: 10 });
+    }
+    const dotRects = [];
+    if (this.metroVisible && z >= 12) {
+      for (const s of this.stationItems) {
+        const [x, y] = pxXY(this.map.lngLatToContainer([s.lng, s.lat]));
+        if (x > -20 && x < W + 20 && y > -20 && y < H + 20) dotRects.push({ x: x - 5, y: y - 5, w: 10, h: 10 });
+      }
+    }
+    // 重要地点 / 无地块地点的图标本身也算障碍（即便它们的文字被避让隐藏，图标仍在）
+    const pointRects = [];
+    for (const layer of this.placeLayers.values()) {
+      if (layer.hasPoly) continue;
+      const [x, y] = pxXY(this.map.lngLatToContainer([layer.place.lng, layer.place.lat]));
+      if (x > -20 && x < W + 20 && y > -20 && y < H + 20) pointRects.push({ layer, r: { x: x - 10, y: y - 10, w: 20, h: 20 } });
     }
     const stationRects = [];
     for (const s of stations) {
@@ -1327,56 +1731,67 @@ export class RentMapEngine {
       const nw = s.nameEl.offsetWidth;
       const nh = s.nameEl.offsetHeight;
       const half = s.el.offsetWidth / 2;
-      stationRects.push({ s, r: { x: x + half + 4, y: y - nh / 2, w: nw, h: nh }, dot: { x: x - half, y: y - half, w: half * 2, h: half * 2 } });
+      stationRects.push({ s, r: { x: x + half + 4, y: y - nh / 2, w: nw, h: nh } });
     }
 
-    // —— 4) 计算放置：优先「完整落在画面内且不重叠」，其次「部分出界但不重叠」 ——
+    // —— 4) 逐个打分：标签互不重叠为硬约束，压地块/站点/出界为软代价 ——
     const placed = [];
     const decisions = [];
     const M = 4;
-    for (const it of items) {
+    const placeOne = (it) => {
       const L = it.layer;
-      let chosen = -1;
-      let dropSub = false;
-      const passes = it.canDropSub ? [false, true] : [false];
-      for (const requireInside of [true, false]) {
-        for (const drop of passes) {
-          const w = drop ? it.nameW : it.w;
-          for (let i = 0; i < L.candidates.length; i++) {
-            const r = this.rectFor(L.candidates[i], w, it.h);
-            if (!r) continue;
-            const offscreen = r.x > W || r.x + r.w < 0 || r.y > H || r.y + r.h < 0;
-            const inside = r.x >= M && r.y >= M && r.x + r.w <= W - M && r.y + r.h <= H - M;
-            if (requireInside && !inside) continue;
-            if (offscreen || !placed.some((q) => rectsOverlap(q, r))) {
-              chosen = i;
-              dropSub = drop;
-              if (!offscreen) placed.push(r);
-              break;
-            }
+      let best = null;
+      let allOff = true;
+      for (const lv of it.levels) {
+        for (let i = 0; i < L.candidates.length; i++) {
+          const r = this.rectFor(L.candidates[i], lv.w, lv.h);
+          if (!r) continue;
+          const offscreen = r.x > W || r.x + r.w < 0 || r.y > H || r.y + r.h < 0;
+          if (offscreen) continue;
+          allOff = false;
+          if (placed.some((q) => rectsOverlap(q, r))) continue;
+          const area = Math.max(1, r.w * r.h);
+          let cost = (SIDE_BIAS[L.candidates[i].side] || 0) + lv.lvl * 6;
+          const inside = r.x >= M && r.y >= M && r.x + r.w <= W - M && r.y + r.h <= H - M;
+          if (!inside) cost += 8;
+          for (const ob of polyObstacles) {
+            if (ob.layer === L) continue;
+            const ov = overlapArea(r, ob.r);
+            if (ov) cost += (ov / area) * ob.weight;
           }
-          if (chosen >= 0) break;
+          for (const d of dotRects) if (rectsOverlap(d, r, 0)) cost += 4;
+          for (const pr of pointRects) if (pr.layer !== L && rectsOverlap(pr.r, r, 0)) cost += 9;
+          if (i === L.candIdx && lv.lvl === L.lvl) cost -= 1.5; // 位置粘滞，拖图时不来回跳
+          if (!best || cost < best.cost) best = { cost, idx: i, lvl: lv.lvl, r };
         }
-        if (chosen >= 0) break;
       }
-      decisions.push({ L, chosen, dropSub });
-    }
-    // 地铁站点本身（圆点）也作为障碍，名字最后放
+      if (best) placed.push(best.r);
+      decisions.push({ L, chosen: best ? best.idx : allOff ? L.candIdx : -1, lvl: best ? best.lvl : 0 });
+    };
+
+    // 选中的标签最先放；随后是选中地块附近的地铁站名（带步行分钟）；再放其余标签
+    const first = items.filter((it) => it.pri >= 300);
+    const rest = items.filter((it) => it.pri < 300);
+    first.forEach(placeOne);
     const stationDecisions = [];
-    for (const { s, r } of stationRects) {
+    const nearStations = stationRects.filter((x) => x.s.near);
+    const otherStations = stationRects.filter((x) => !x.s.near);
+    for (const { s, r } of nearStations) {
+      const hit = placed.some((q) => rectsOverlap(q, r, 1));
+      if (!hit) placed.push(r);
+      stationDecisions.push({ s, hit });
+    }
+    rest.forEach(placeOne);
+    for (const { s, r } of otherStations) {
       const hit = placed.some((q) => rectsOverlap(q, r, 1));
       if (!hit) placed.push(r);
       stationDecisions.push({ s, hit });
     }
 
     // —— 5) 统一写：应用 ——
-    for (const { L, chosen, dropSub } of decisions) {
-      if (chosen < 0) {
-        L.labelEl.classList.add('is-collided');
-      } else {
-        this.applyCandidate(L, chosen);
-      }
-      L.labelEl.classList.toggle('no-sub', dropSub);
+    for (const { L, chosen, lvl } of decisions) {
+      if (chosen < 0) L.labelEl.classList.add('is-collided');
+      else this.applyCandidate(L, chosen, lvl);
     }
     for (const { s, hit } of stationDecisions) s.el.classList.toggle('is-collided', hit);
   }
@@ -1529,7 +1944,8 @@ export class RentMapEngine {
       this.nearbyMarkers.push(marker);
     });
     if (this.nearbyMarkers.length > 0) this.map.add(this.nearbyMarkers);
-    this.panTo(centerLng, centerLat, 15);
+    // 按圈自适应视野（窄栏 / 宽屏 / 手机半屏都刚好放下）
+    this.map.setFitView([this.nearbyCircle], false, this.avoidPadding(48), 16.5);
   }
 
   clearNearbyPois() {
@@ -1579,8 +1995,9 @@ export class RentMapEngine {
       });
       this.walkCircles.push(circle, labelMarker);
     });
+    const circles = this.walkCircles.filter((_, i) => i % 2 === 0);
     this.map.add(this.walkCircles);
-    this.panTo(lng, lat, Math.max(...radii) <= 1000 ? 14.9 : 12.6);
+    this.map.setFitView(circles, false, this.avoidPadding(40), 16);
   }
 
   clearRangeCircles() {
@@ -1606,6 +2023,7 @@ export class RentMapEngine {
 
   drawCommuteRoute(commuteData, mode = 'cycling', { startColor = '#6E56F8' } = {}) {
     this.clearCommuteRoute();
+    this.clearRoutePreview();
     if (!this.ready || !commuteData) return false;
     const add = (o) => this.commuteOverlays.push(o);
     let start = null;
@@ -1763,7 +2181,12 @@ export class RentMapEngine {
   }
 
   handleMapClick(e) {
-    if (!this.pickMode || !e?.lnglat) return;
+    if (!this.pickMode) {
+      // 点地图空白处 = 取消选中（恢复全部地块与地铁线）
+      if (e?.lnglat) this.callbacks.onMapBlankClick?.();
+      return;
+    }
+    if (!e?.lnglat) return;
     const lng = Number(e.lnglat.getLng().toFixed(6));
     const lat = Number(e.lnglat.getLat().toFixed(6));
     const currentMode = this.pickMode;
@@ -1793,17 +2216,38 @@ export class RentMapEngine {
   panTo(lng, lat, zoom = 14.8) {
     if (!this.ready) return;
     const bottom = this.viewPadding.bottom || 0;
-    if (!bottom) {
-      this.map.setZoomAndCenter(zoom, [lng, lat]);
+    let cLat = lat;
+    if (bottom) {
+      // 手机底部抽屉遮挡时：按目标缩放级算好偏移后的中心，一次动画到位
+      const groundRes = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom);
+      cLat = lat - ((bottom / 2) * groundRes) / 110574;
+    }
+    this.map.setZoomAndCenter(zoom, [lng, cLat]);
+  }
+
+  // 只在目标不可见（或被抽屉遮住）时平移；永不缩小；allowZoom 时仅在很远的缩放级放大到 15
+  reveal({ id, lng, lat }, { allowZoom = false } = {}) {
+    if (!this.ready || !Number.isFinite(lng) || !Number.isFinite(lat)) return;
+    const z = this.map.getZoom();
+    if (allowZoom && z < 14) {
+      this.panTo(lng, lat, 15);
       return;
     }
-    // 手机底部抽屉遮挡时，让目标落在抽屉上方可见区域中央
-    this.map.setZoomAndCenter(zoom, [lng, lat], true);
-    const size = this.map.getSize();
-    const w = size.getWidth ? size.getWidth() : size.width;
-    const h = size.getHeight ? size.getHeight() : size.height;
-    const shifted = this.map.containerToLngLat(new this.AMap.Pixel(w / 2, h / 2 + bottom / 2));
-    if (shifted) this.map.setCenter(shifted, true);
+    const bb = this.findLayer(id)?.bboxLL;
+    const pts = bb
+      ? [
+          [bb.minX, bb.maxY],
+          [bb.maxX, bb.minY]
+        ]
+      : [[lng, lat]];
+    const W = this.containerEl.clientWidth;
+    const H = this.containerEl.clientHeight - (this.viewPadding.bottom || 0);
+    const M = 36;
+    const visible = pts.every((pt) => {
+      const [x, y] = pxXY(this.map.lngLatToContainer(pt));
+      return x >= M && x <= W - M && y >= M + 20 && y <= H - M;
+    });
+    if (!visible) this.panTo(lng, lat, z);
   }
 
   resetDefaultView() {

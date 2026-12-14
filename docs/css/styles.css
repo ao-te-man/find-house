@@ -1027,26 +1027,6 @@ body.is-resizing {
   color: var(--ink-2);
 }
 
-.kdot {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.kdot.kind-area {
-  background: var(--kind-area);
-}
-
-.kdot.kind-house {
-  background: var(--kind-house);
-}
-
-.kdot.kind-spot {
-  background: var(--kind-spot);
-}
-
 .spot-subfilter {
   display: flex;
   flex-wrap: wrap;
@@ -1118,35 +1098,202 @@ body.is-resizing {
   color: rgba(255, 255, 255, 0.72);
 }
 
-/* ==================== 同小区区域 + 具体房源归组对比框 ==================== */
+/* ==================== 排序行 ==================== */
+.sort-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  min-height: 22px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.sort-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sort-hint .i {
+  font-size: 12px;
+}
+
+.sort-hint b {
+  font-weight: 600;
+  color: var(--ink-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sort-opts {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.sort-label {
+  margin-right: 4px;
+  color: var(--ink-4);
+}
+
+.sort-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  transition: background var(--d-fast), color var(--d-fast);
+}
+
+.sort-opt .i {
+  font-size: 12px;
+}
+
+.sort-opt:hover {
+  background: rgba(17, 17, 26, 0.05);
+  color: var(--ink-1);
+}
+
+.sort-opt.active {
+  background: var(--ink-1);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* ==================== 看房状态 ==================== */
+.status-btn,
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.status-btn .i,
+.status-chip .i {
+  font-size: 12.5px;
+}
+
+.status-btn {
+  transition: background var(--d-fast), box-shadow var(--d-fast), opacity var(--d-fast);
+}
+
+.status-btn:hover {
+  background: rgba(17, 17, 26, 0.06);
+}
+
+.status-btn.is-empty {
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+@media (hover: hover) {
+  .status-btn.is-empty {
+    opacity: 0;
+  }
+  .place-card:hover .status-btn.is-empty,
+  .house-row:hover .status-btn.is-empty,
+  .area-cluster-head:hover .status-btn.is-empty,
+  .status-btn.is-empty:focus-visible {
+    opacity: 1;
+  }
+}
+
+/* 已排除：整体灰化 */
+.place-card.st-no,
+.house-row.st-no,
+.area-cluster.st-no {
+  opacity: 0.55;
+}
+
+.place-card.st-no:hover,
+.house-row.st-no:hover,
+.area-cluster.st-no:hover {
+  opacity: 0.85;
+}
+
+.excluded-fold {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: center;
+  padding: 4px 0;
+}
+
+.excluded-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--canvas-2);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background var(--d-fast), color var(--d-fast);
+}
+
+.excluded-toggle:hover {
+  background: #e6e6e2;
+  color: var(--ink-1);
+}
+
+.excluded-toggle .i {
+  font-size: 12.5px;
+}
+
+.excluded-caret {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+
+/* ==================== 小区分组框：公共属性上提，房源一行一套 ==================== */
 .area-cluster {
   grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 11px 12px 12px;
+  padding: 11px 12px 10px;
   border-radius: 16px;
-  background: rgba(110, 86, 248, 0.038);
-  box-shadow: inset 0 0 0 1px rgba(110, 86, 248, 0.14);
-  transition: box-shadow var(--d-mid) var(--ease), background var(--d-mid) var(--ease);
+  background: var(--surface);
+  box-shadow: var(--e-1), inset 3px 0 0 var(--kind-area);
+  transition: box-shadow var(--d-mid) var(--ease), opacity var(--d-mid);
 }
 
 .area-cluster.is-hover {
-  background: rgba(110, 86, 248, 0.055);
-  box-shadow: inset 0 0 0 1px rgba(110, 86, 248, 0.26);
+  box-shadow: var(--e-2), inset 3px 0 0 var(--kind-area);
 }
 
 .area-cluster.is-cluster-active {
-  background: rgba(110, 86, 248, 0.065);
   box-shadow: 0 0 0 1.8px var(--kind-area), 0 10px 28px -10px rgba(110, 86, 248, 0.42);
+}
+
+.area-cluster.is-collapsed {
+  gap: 0;
 }
 
 .area-cluster-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 1px 4px 0;
+  gap: 8px 10px;
+  padding: 1px 2px 0 4px;
   cursor: pointer;
   flex-wrap: wrap;
 }
@@ -1154,7 +1301,7 @@ body.is-resizing {
 .ac-title-wrap {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px 7px;
   flex-wrap: wrap;
   min-width: 0;
 }
@@ -1164,8 +1311,9 @@ body.is-resizing {
 }
 
 .ac-title {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--ink-1);
 }
 
@@ -1173,41 +1321,63 @@ body.is-resizing {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  height: 22px;
-  padding: 0 8px;
+  height: 21px;
+  padding: 0 7px;
   border-radius: 999px;
   background: var(--kind-house-soft);
   color: var(--kind-house-ink);
   font-size: 11.5px;
   font-weight: 600;
-  box-shadow: inset 0 0 0 1px rgba(14, 159, 110, 0.22);
   white-space: nowrap;
 }
 
 .ac-badge .i {
+  font-size: 11.5px;
+}
+
+.ac-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
   font-size: 12px;
+  color: var(--ink-3);
 }
 
 .ac-price {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink-1);
   white-space: nowrap;
 }
 
 .ac-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   margin-left: auto;
+}
+
+.ac-actions .pc-owner-actions {
+  margin-right: 2px;
+}
+
+@media (hover: hover) {
+  .area-cluster .ac-actions .pc-owner-actions {
+    opacity: 0;
+    transition: opacity var(--d-mid) var(--ease);
+  }
+  .area-cluster-head:hover .pc-owner-actions,
+  .area-cluster-head:focus-within .pc-owner-actions {
+    opacity: 1;
+  }
 }
 
 .ac-toggle-btn {
   height: 25px;
   padding: 0 9px;
   border-radius: 7px;
-  background: rgba(255, 255, 255, 0.78);
-  box-shadow: var(--e-1);
+  background: var(--canvas);
   color: var(--ink-2);
   font-size: 11.5px;
   font-weight: 500;
@@ -1216,16 +1386,189 @@ body.is-resizing {
 }
 
 .ac-toggle-btn:hover {
-  background: #fff;
+  background: var(--canvas-2);
   color: var(--ink-1);
 }
 
-.area-cluster-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(282px, 1fr));
-  grid-auto-rows: max-content;
-  align-content: start;
+.ac-shared {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ac-area-extra {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.ac-area-price {
+  font-weight: 600;
+  color: var(--ink-1);
+}
+
+.ac-area-price small {
+  color: var(--ink-3);
+  font-weight: 500;
+}
+
+.ac-area-notes {
+  flex: 1;
+  min-width: 160px;
+  line-height: 1.5;
+}
+
+.house-rows {
+  display: flex;
+  flex-direction: column;
+  border-top: 0.5px solid var(--hairline);
+}
+
+.house-row {
+  border-bottom: 0.5px solid var(--hairline);
+  border-radius: 10px;
+  transition: background var(--d-fast);
+}
+
+.house-row:last-child {
+  border-bottom: none;
+}
+
+.house-row:hover,
+.house-row.is-hover {
+  background: var(--surface-2);
+}
+
+.house-row.selected {
+  background: var(--kind-house-soft);
+  box-shadow: inset 3px 0 0 var(--kind-house);
+}
+
+.hr-main {
+  display: flex;
+  align-items: center;
   gap: 10px;
+  min-height: 46px;
+  padding: 6px 6px 6px 8px;
+  cursor: pointer;
+}
+
+.hr-price {
+  flex-shrink: 0;
+  min-width: 78px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink-1);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hr-price small {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-3);
+  margin-left: 1px;
+}
+
+.hr-price.is-empty {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-4);
+}
+
+.hr-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hr-own-commute {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.hr-own-commute .i {
+  font-size: 11.5px;
+}
+
+.hr-thumbs {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.hr-thumb {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--canvas-2);
+  box-shadow: inset 0 0 0 0.5px var(--hairline-strong);
+}
+
+.hr-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.hr-thumb .pc-thumb-more {
+  font-size: 11px;
+}
+
+.hr-tail {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.hr-chevron {
+  width: 16px;
+  text-align: center;
+  font-size: 10px;
+  color: var(--ink-4);
+}
+
+.hr-note {
+  margin: -6px 8px 7px calc(8px + 78px + 10px);
+  font-size: 12px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hr-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 8px 8px calc(8px + 78px + 10px);
+}
+
+.hr-detail .pc-price-note {
+  margin-top: 0;
+}
+
+.hr-detail .pc-footer {
+  padding-top: 6px;
+  min-height: 0;
 }
 
 /* ==================== Place list & cards ==================== */
@@ -1332,6 +1675,10 @@ body.is-resizing {
   gap: 10px;
 }
 
+.pc-head {
+  min-width: 0;
+}
+
 .pc-title {
   font-size: 15px;
   font-weight: 600;
@@ -1339,6 +1686,61 @@ body.is-resizing {
   line-height: 1.35;
   color: var(--ink-1);
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.pc-top-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* 杂费说明单独一行，不再挤占标题宽度 */
+.pc-price-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin-top: -4px;
+  font-size: 12px;
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+
+.pc-price-note .i {
+  font-size: 12px;
+  margin-top: 1px;
+}
+
+.pc-addr-row {
+  margin-top: -6px;
+}
+
+.push-right {
+  margin-left: auto;
+}
+
+.note-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 2px;
+  padding: 0 6px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-decoration: none;
+  vertical-align: 1px;
+}
+
+.note-link .i {
+  font-size: 11px;
 }
 
 .pc-price {
@@ -1356,22 +1758,6 @@ body.is-resizing {
   font-weight: 500;
   color: var(--ink-3);
   margin-left: 1px;
-}
-
-.pc-price-stack {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 1px;
-}
-
-.pc-price-sub {
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--ink-3);
-  max-width: 148px;
-  white-space: normal;
-  line-height: 1.3;
 }
 
 .pc-inline-house-pill {
@@ -1649,7 +2035,11 @@ body.is-resizing {
   font-variant-numeric: tabular-nums;
 }
 
-/* —— 附近 800m —— */
+/* —— 附近 800m（独立卡片只在选中时出现，分组框头常驻） —— */
+.place-card:not(.selected) .pc-nearby {
+  display: none;
+}
+
 .pc-nearby {
   display: flex;
   align-items: center;
@@ -1883,6 +2273,17 @@ body.is-resizing {
 .map-top-row {
   display: flex;
   gap: 8px;
+}
+
+.style-toggle-btn {
+  display: none;
+  width: 34px;
+  padding: 0;
+  justify-content: center;
+}
+
+.sheet-peek {
+  display: none;
 }
 
 .glass-pill {
@@ -2127,6 +2528,11 @@ body.is-resizing {
   font-size: 12px;
 }
 
+/* 站点卡出现时，提示条上移一格，不再被盖住 */
+.map-workspace:has(.floating-station-card:not(.hidden)) .floating-overlay-bar {
+  bottom: 138px;
+}
+
 /* —— 地铁站卡片 —— */
 .floating-station-card {
   position: absolute;
@@ -2247,11 +2653,27 @@ body.is-resizing {
   display: none;
 }
 
-/* 地块外置标注：双层描边文字 */
+/* 选中地块后：800m 内的站点突出并显示步行分钟，其余站点退后 */
+.metro-stop-marker.is-dim {
+  opacity: 0.4;
+}
+
+.metro-stop-marker.is-near .metro-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-1);
+}
+
+.metro-stop-marker.is-near .metro-dot {
+  transform: scale(1.2);
+}
+
+/* 地块外置标注：两行白晕文字（第一行名字，第二行「通勤分钟 · 租金区间」） */
 .halo-map-label {
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 0;
   cursor: pointer;
   white-space: nowrap;
   user-select: none;
@@ -2260,11 +2682,36 @@ body.is-resizing {
   transition: opacity var(--d-mid) var(--ease), transform var(--d-mid) var(--ease);
 }
 
+.halo-map-label.is-company {
+  flex-direction: row;
+  gap: 5px;
+}
+
+.hl-line1 {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .halo-map-label.pos-s {
   transform-origin: top center;
 }
 
-.halo-map-label.pos-e {
+.halo-map-label.pos-e,
+.halo-map-label.pos-ne,
+.halo-map-label.pos-se,
+.halo-map-label.is-point-only {
+  align-items: flex-start;
+}
+
+.halo-map-label.pos-w,
+.halo-map-label.pos-nw,
+.halo-map-label.pos-sw {
+  align-items: flex-end;
+}
+
+.halo-map-label.pos-e,
+.halo-map-label.is-point-only {
   transform-origin: center left;
 }
 
@@ -2272,14 +2719,31 @@ body.is-resizing {
   transform-origin: center right;
 }
 
-.halo-map-label.is-point-only {
-  transform-origin: center left;
+.halo-map-label.pos-ne {
+  transform-origin: bottom left;
+}
+
+.halo-map-label.pos-nw {
+  transform-origin: bottom right;
+}
+
+.halo-map-label.pos-se {
+  transform-origin: top left;
+}
+
+.halo-map-label.pos-sw {
+  transform-origin: top right;
 }
 
 .halo-map-label.is-hover,
 .halo-map-label.is-selected {
   --label-scale-boost: 1.06;
   transform: scale(calc(var(--label-scale, 1) * var(--label-scale-boost)));
+}
+
+/* 有选中对象时，其它标签退后一层 */
+.halo-map-label.is-dim {
+  opacity: 0.5;
 }
 
 .zoom-far-hide-labels .halo-map-label:not(.is-company):not(.is-selected) {
@@ -2292,14 +2756,20 @@ body.is-resizing {
   pointer-events: none;
 }
 
+/* 被避让隐藏的标签在悬停其地块时临时浮现 */
+.halo-map-label.is-collided.is-hover {
+  opacity: 1;
+}
+
 /* 纯点位标记被避让时保留圆点，只隐去文字 */
 .halo-map-label.is-point-only.is-collided {
   opacity: 1;
   pointer-events: auto;
 }
 
-.halo-map-label.is-point-only.is-collided .halo-text,
-.halo-map-label.is-point-only.is-collided .halo-sub {
+.halo-map-label.is-point-only.is-collided:not(.is-hover) .halo-text,
+.halo-map-label.is-point-only.is-collided:not(.is-hover) .halo-sub,
+.halo-map-label.is-point-only.is-collided:not(.is-hover) .halo-house-badge {
   display: none !important;
 }
 
@@ -2311,6 +2781,10 @@ body.is-resizing {
   text-shadow: var(--map-halo);
 }
 
+.nm-short {
+  display: none;
+}
+
 .halo-sub-text {
   text-shadow: var(--map-halo-sm);
 }
@@ -2318,14 +2792,15 @@ body.is-resizing {
 .halo-house-badge {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   font-size: 11.5px;
   font-weight: 700;
   color: var(--kind-house-ink);
 }
 
-.halo-house-badge .i {
-  font-size: 11.5px;
+.halo-house-badge .i,
+.hl-status .i {
+  font-size: 11px;
   filter: drop-shadow(0 0 1.2px #fff) drop-shadow(0 1px 1.5px rgba(17, 17, 26, 0.16));
 }
 
@@ -2337,25 +2812,122 @@ body.is-resizing {
 .halo-sub {
   display: none;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
+  margin-top: -1px;
   font-size: 11px;
   font-weight: 500;
   color: #3a3b44;
+  font-variant-numeric: tabular-nums;
 }
 
 .halo-sub .i {
-  font-size: 11.5px;
+  font-size: 11px;
   filter: drop-shadow(0 0 1.5px #fff) drop-shadow(0 0 1px #fff);
 }
 
-.zoom-detail-level .halo-sub,
+.halo-map-label.is-point-only .hl-line2 {
+  padding-left: 12px;
+}
+
+.hl-commute {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  font-weight: 700;
+}
+
+.hl-commute.t-good .halo-sub-text {
+  color: var(--t-good);
+}
+
+.hl-commute.t-ok .halo-sub-text {
+  color: var(--t-ok);
+}
+
+.hl-commute.t-far .halo-sub-text {
+  color: var(--t-far);
+}
+
+/* 缺当前口径数据时退回其它方式：灰显，避免和其它地块混比 */
+.hl-commute.is-fallback {
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.hl-commute.is-fallback .i {
+  opacity: 0.7;
+}
+
+.hl-price {
+  font-weight: 600;
+  color: #2b2c33;
+}
+
+.hl-dot {
+  color: var(--ink-4);
+}
+
+.hl-mini {
+  display: none;
+  font-size: 11px;
+  font-weight: 700;
+  color: #3a3b44;
+}
+
+.zoom-meta-level .halo-sub,
 .halo-map-label.is-selected .halo-sub,
 .halo-map-label.is-hover .halo-sub {
   display: inline-flex;
 }
 
-.halo-map-label.no-sub .halo-sub {
-  display: none !important;
+/* 逐级降级：1 去第二行 → 2 短名 → 3 只留分钟 */
+.halo-map-label.lv-1 .halo-sub,
+.halo-map-label.lv-2 .halo-sub,
+.halo-map-label.lv-3 .halo-sub,
+.halo-map-label.lv-3 .hl-line1 {
+  display: none;
+}
+
+.halo-map-label.lv-2 .nm-full {
+  display: none;
+}
+
+.halo-map-label.lv-2 .nm-short,
+.halo-map-label.lv-3 .hl-mini {
+  display: inline;
+}
+
+/* 悬停 / 选中时总是展示完整两行 */
+.halo-map-label.is-hover .hl-line1,
+.halo-map-label.is-selected .hl-line1 {
+  display: inline-flex;
+}
+
+.halo-map-label.is-hover .halo-sub,
+.halo-map-label.is-selected .halo-sub {
+  display: inline-flex;
+}
+
+.halo-map-label.is-hover .nm-full,
+.halo-map-label.is-selected .nm-full {
+  display: inline;
+}
+
+.halo-map-label.is-hover .nm-short,
+.halo-map-label.is-selected .nm-short,
+.halo-map-label.is-hover .hl-mini,
+.halo-map-label.is-selected .hl-mini {
+  display: none;
+}
+
+/* 已排除：灰、小、最先让位 */
+.halo-map-label.st-no .halo-text {
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.halo-map-label.st-no .halo-sub {
+  opacity: 0.7;
 }
 
 .halo-map-label.is-company .halo-text {
@@ -3301,9 +3873,9 @@ dialog.lightbox::backdrop {
 
 /* ==================== Toast ==================== */
 .toast-container {
-  position: fixed;
+  position: absolute;
   left: 50%;
-  bottom: 28px;
+  bottom: 78px;
   transform: translateX(-50%);
   z-index: 300;
   display: flex;
@@ -3311,6 +3883,8 @@ dialog.lightbox::backdrop {
   align-items: center;
   gap: 8px;
   pointer-events: none;
+  width: max-content;
+  max-width: calc(100% - 32px);
 }
 
 .toast {
@@ -3397,38 +3971,6 @@ body:not(.is-readonly) .visitor-only {
 }
 
 /* ==================== Feishu panel ==================== */
-.feishu-edge-tab {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 26;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 12px 7px;
-  border-radius: 12px 0 0 12px;
-  color: var(--ink-2);
-  background: rgba(255, 255, 255, 0.78);
-  -webkit-backdrop-filter: saturate(180%) blur(16px);
-  backdrop-filter: saturate(180%) blur(16px);
-  box-shadow: var(--e-2);
-  transition: padding var(--d-mid) var(--ease), color var(--d-fast);
-}
-
-.feishu-edge-tab:hover {
-  padding-right: 11px;
-  color: var(--ink-1);
-}
-
-.edge-tab-text {
-  writing-mode: vertical-rl;
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 3px;
-}
-
 .feishu-panel {
   width: var(--feishu-width, 35vw);
   min-width: 310px;
@@ -3536,9 +4078,6 @@ body:not(.is-readonly) .visitor-only {
 
 /* ==================== Tablet ==================== */
 @media (max-width: 1100px) and (min-width: 768px) {
-  .split-preset-group {
-    display: none;
-  }
   .header-actions .btn span:not(.i) {
     display: none;
   }
@@ -3654,8 +4193,6 @@ body:not(.is-readonly) .visitor-only {
 
   .sidebar-resizer,
   .sidebar-collapse-btn,
-  .split-preset-group,
-  .feishu-edge-tab,
   .feishu-panel,
   .kbd-hint {
     display: none !important;
@@ -3815,6 +4352,228 @@ body:not(.is-readonly) .visitor-only {
 
   .lb-next {
     right: 8px;
+  }
+
+  /* —— 抽屉最低档：只露出「速览 / 筛选排序」，品牌栏和公司栏收起 —— */
+  .sidebar-header,
+  .company-bar,
+  .search-section {
+    max-height: 160px;
+    transition: max-height 300ms var(--ease-sheet), opacity 200ms var(--ease), padding 300ms var(--ease-sheet);
+  }
+
+  body.sheet-at-peek .sidebar-header,
+  body.sheet-at-peek .company-bar,
+  body.sheet-at-peek .search-section {
+    max-height: 0;
+    opacity: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    overflow: hidden;
+    border-bottom: none;
+    pointer-events: none;
+  }
+
+  body.has-peek-selection .sheet-peek {
+    display: block;
+  }
+
+  .sheet-peek {
+    flex-shrink: 0;
+    padding: 0 14px 10px;
+    background: var(--surface);
+    border-bottom: 0.5px solid var(--hairline-strong);
+    touch-action: none;
+  }
+
+  .peek-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .peek-row1 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .peek-kind .i {
+    font-size: 15px;
+  }
+
+  .peek-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 15.5px;
+    font-weight: 650;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .peek-status .i {
+    font-size: 13px;
+  }
+
+  .peek-price {
+    flex-shrink: 0;
+    font-size: 14px;
+    font-weight: 700;
+  }
+
+  .peek-price small {
+    font-size: 10.5px;
+    color: var(--ink-3);
+    font-weight: 500;
+  }
+
+  .peek-close {
+    flex-shrink: 0;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--canvas-2);
+    color: var(--ink-2);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .peek-close .i {
+    font-size: 11px;
+  }
+
+  .peek-row2 {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 12.5px;
+    color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .peek-cm {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .peek-cm .i {
+    font-size: 13px;
+  }
+
+  .peek-cm b {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--ink-1);
+  }
+
+  .peek-cm b.t-good {
+    color: var(--t-good);
+  }
+
+  .peek-cm b.t-ok {
+    color: var(--t-ok);
+  }
+
+  .peek-cm b.t-far {
+    color: var(--t-far);
+  }
+
+  .peek-cm:not(.is-primary) {
+    opacity: 0.75;
+  }
+
+  .peek-dist {
+    margin-left: auto;
+    color: var(--ink-3);
+    font-size: 12px;
+  }
+
+  .peek-row3 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .peek-thumbs {
+    display: flex;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .peek-thumb {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--canvas-2);
+    flex-shrink: 0;
+  }
+
+  .peek-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .peek-hint {
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  .peek-nav {
+    flex-shrink: 0;
+    height: 36px;
+  }
+
+  /* 底图切换收进一个 🗺️ 按钮；手机端不提供「标准」 */
+  .style-toggle-btn {
+    display: inline-flex;
+  }
+
+  .style-seg-group {
+    display: none;
+  }
+
+  .map-top-controls.styles-open .style-seg-group {
+    display: inline-flex;
+  }
+
+  .style-seg-group .seg-btn[data-style="standard"] {
+    display: none;
+  }
+
+  /* 房源行：价格列略窄 */
+  .hr-price {
+    min-width: 70px;
+  }
+
+  .hr-note,
+  .hr-detail {
+    margin-left: 0;
+    padding-left: 8px;
+  }
+
+  .hr-note {
+    margin: -6px 8px 7px 8px;
+  }
+
+  .sort-hint {
+    display: none;
+  }
+
+  .sort-row {
+    justify-content: flex-end;
+  }
+
+  .toast-container {
+    position: fixed;
   }
 }
 

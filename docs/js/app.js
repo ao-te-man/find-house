@@ -23,13 +23,43 @@ import {
   safeColor,
   boundaryConfidence,
   distanceMeters,
-  EBIKE_SPEED_KMH
+  EBIKE_SPEED_KMH,
+  COMMUTE_MODES,
+  COMMUTE_MODE_ORDER,
+  commuteMinutes,
+  commuteTier,
+  pickCommute,
+  parseRentTotal,
+  rentBounds,
+  rentRangeOf,
+  compactRentText,
+  PLACE_STATUS,
+  STATUS_CYCLE,
+  placeStatus,
+  groupStatus,
+  livePriced,
+  commonTitlePrefix
 } from './map-engine.js';
 
 const DEFAULT_CENTER = [113.888, 22.57];
 const DEFAULT_ZOOM = 12.5;
 const DEFAULT_FEISHU_URL = 'https://my.feishu.cn/docx/Ls88dzPstoD33Cx5H8kc1pMEnzc';
 const SZ_BOUNDS = { minLng: 113.6, maxLng: 114.8, minLat: 22.35, maxLat: 22.95 };
+
+// 排序 / 通勤口径 / 已排除折叠：仅存浏览器本地，线上只读站同样记得
+const LS_KEYS = { sort: 'fh.sortKey', mode: 'fh.commuteMode', showExcluded: 'fh.showExcluded' };
+function lsGet(key, fallback = null) {
+  try {
+    return localStorage.getItem(key) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+function lsSet(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {}
+}
 
 const NEARBY_TYPES = [
   { key: 'subway', label: '地铁', kw: '地铁站', types: '150500', icon: 'i-metro', color: '#2F6BFF' },
@@ -45,6 +75,10 @@ const state = {
   staticBuildAt: '',
   feishuOpen: false,
   feishuLoadedOnce: false,
+  sortKey: ['recent', 'commute', 'price', 'near'].includes(lsGet(LS_KEYS.sort)) ? lsGet(LS_KEYS.sort) : 'recent',
+  commuteMode: COMMUTE_MODES[lsGet(LS_KEYS.mode)] ? lsGet(LS_KEYS.mode) : 'ebike',
+  showExcluded: lsGet(LS_KEYS.showExcluded) === '1',
+  openRows: new Set(),
   store: {
     settings: {
       city: '深圳',
@@ -126,38 +160,28 @@ function findPlace(id) {
   return state.store.places.find((x) => x.id === id) || null;
 }
 
-function parseRentNumber(raw = '') {
-  const s = String(raw || '').replace(/,/g, '').trim();
-  if (!s) return null;
-  const mk = s.match(/^(\d+(?:\.\d+)?)\s*[kK千]/);
-  if (mk) return Math.round(Number(mk[1]) * 1000);
-  const m = s.match(/^¥?\s*(\d{3,5})(?!\d)/);
-  if (m) return Number(m[1]);
-  return null;
-}
+const yuan = (n) => `¥${Math.round(n).toLocaleString('en-US')}`;
 
 function summarizeClusterPrices(houses = []) {
-  const nums = houses.map((h) => parseRentNumber(h.price)).filter((n) => Number.isFinite(n) && n >= 300);
-  if (!nums.length) return '';
-  const min = Math.min(...nums);
-  const max = Math.max(...nums);
-  return min === max
-    ? `¥${min.toLocaleString('en-US')}/月`
-    : `¥${min.toLocaleString('en-US')} ~ ¥${max.toLocaleString('en-US')}/月`;
+  const range = rentRangeOf(livePriced(houses));
+  if (!range) return '';
+  return range[0] === range[1] ? yuan(range[0]) : `${yuan(range[0])}–${Math.round(range[1]).toLocaleString('en-US')}`;
 }
 
-function formatPrice(raw) {
+// 价格拆成「主数字」+「说明」：识别管理费/网费等自动合计为每月实付
+function priceParts(raw) {
   const s = String(raw || '').trim();
-  if (!s) return '';
-  if (/^\d{3,6}$/.test(s)) return `¥${Number(s).toLocaleString('en-US')}<small>/月</small>`;
-  const withNote = s.match(/^¥?\s*(\d{3,6})\s+([^\-~～–].*)$/);
-  if (withNote) {
-    return `<span class="pc-price-stack"><span>¥${Number(withNote[1]).toLocaleString('en-US')}<small>/月</small></span><span class="pc-price-sub">${escapeHtml(
-      withNote[2]
-    )}</span></span>`;
-  }
-  if (/^[\d.,kKwW万\s\-–~～]+$/.test(s)) return `¥${escapeHtml(s.replace(/\s*[-~～]\s*/g, '–'))}`;
-  return escapeHtml(s);
+  if (!s) return { main: '', note: '' };
+  if (/^\d{3,6}$/.test(s)) return { main: `${yuan(Number(s))}<small>/月</small>`, note: '' };
+  const pureRange = /^[\d.,kK千\s\-–~～至到¥]+$/.test(s);
+  const b = rentBounds(s);
+  const t = parseRentTotal(s);
+  let main = '';
+  if (t && t.extra > 0) main = `≈${yuan(t.total)}<small>/月</small>`;
+  else if (b && b[0] !== b[1]) main = `${yuan(b[0])}–${Math.round(b[1]).toLocaleString('en-US')}`;
+  else if (b) main = `${yuan(b[0])}<small>/月</small>`;
+  else return { main: '', note: s };
+  return { main, note: pureRange ? '' : s };
 }
 
 function formatArea(sqm) {
@@ -169,11 +193,6 @@ function formatArea(sqm) {
 function formatDistance(m) {
   if (!Number.isFinite(m)) return '';
   return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`;
-}
-
-function timeClass(min) {
-  if (!Number.isFinite(min)) return '';
-  return min <= 25 ? 't-good' : min <= 40 ? 't-ok' : 't-far';
 }
 
 const SAFE_IMG_RE = /^[a-f0-9]{16}\.(webp|jpg|png)$/;
@@ -358,9 +377,9 @@ async function handleIncomingImageFiles(fileList) {
 
 // ==================== 全屏图片灯箱 ====================
 function renderLightbox() {
-  const { images, idx, title, zoomed } = state.lightbox;
+  const { images, idx, title, titles, zoomed } = state.lightbox;
   if (!images.length) return;
-  $('lbTitle').textContent = title || '看房图片';
+  $('lbTitle').textContent = (titles?.[idx] ? `${title} · ${titles[idx]}` : title) || '看房图片';
   $('lbCounter').textContent = `${idx + 1} / ${images.length}`;
   const imgEl = $('lbImage');
   imgEl.src = imageUrl(images[idx]);
@@ -390,12 +409,14 @@ function renderLightbox() {
   }
 }
 
-function openLightbox(images, startIdx = 0, title = '') {
-  const valid = (images || []).filter(isValidImgName);
-  if (!valid.length) return;
+// titles：可选，逐张图片的小标题（小区「看全部实拍」时标明是哪一套）
+function openLightbox(images, startIdx = 0, title = '', titles = null) {
+  const pairs = (images || []).map((f, i) => ({ f, t: titles?.[i] || '' })).filter((x) => isValidImgName(x.f));
+  if (!pairs.length) return;
   state.lightbox = {
-    images: valid,
-    idx: Math.max(0, Math.min(valid.length - 1, Number(startIdx) || 0)),
+    images: pairs.map((x) => x.f),
+    titles: titles ? pairs.map((x) => x.t) : null,
+    idx: Math.max(0, Math.min(pairs.length - 1, Number(startIdx) || 0)),
     title,
     zoomed: false
   };
@@ -540,8 +561,9 @@ async function initMap() {
   if (!mapEngine) {
     mapEngine = new RentMapEngine('mapContainer', {
       onSelectPlace: (id) => selectPlace(id, { pan: true, from: 'map' }),
-      onSelectCluster: ({ clusterId, primary }) => selectCluster(clusterId, primary),
+      onSelectCluster: ({ clusterId, primary }) => selectCluster(clusterId, primary, { from: 'map' }),
       onHoverPlace: (id) => setHover(id),
+      onMapBlankClick: () => clearSelection(),
       onMetroStationClick: (station) => showMetroStationCard(station),
       onSearchPinClick: (poi, idx) => {
         mapEngine?.focusSearchPoi(poi, idx);
@@ -562,7 +584,7 @@ async function initMap() {
     await mapEngine.init({
       jsKey: state.store.settings.jsKey,
       securityJsCode: state.store.settings.securityJsCode,
-      baseStyle: state.store.settings.baseStyle || 'minimal_building',
+      baseStyle: initialBaseStyle(),
       showMetro: state.store.settings.showMetro !== false,
       defaultCenter: state.store.settings.defaultCenter || DEFAULT_CENTER,
       defaultZoom: state.store.settings.defaultZoom || DEFAULT_ZOOM
@@ -580,8 +602,15 @@ async function initMap() {
   }
 }
 
+// 「标准 / 卫星」只是临时核对用，不作为每次打开的底图（也不会被同步到线上）
+const PERSIST_STYLES = ['minimal', 'minimal_building'];
+function initialBaseStyle() {
+  const s = state.store.settings.baseStyle;
+  return PERSIST_STYLES.includes(s) ? s : 'minimal_building';
+}
+
 function syncTopControls() {
-  const style = state.store.settings.baseStyle || 'minimal_building';
+  const style = initialBaseStyle();
   document.querySelectorAll('#baseStyleGroup .seg-btn').forEach((btn) => btn.classList.toggle('active', btn.dataset.style === style));
   $('chkToggleMetro').checked = state.store.settings.showMetro !== false;
   $('companyNameText').textContent = state.store.company.name;
@@ -593,7 +622,6 @@ function syncTopControls() {
 function applySidebarWidth(widthVal, save = false) {
   const wrapper = $('sidebarWrapper');
   wrapper.style.setProperty('--sidebar-width', widthVal);
-  document.querySelectorAll('#sidebarPresetGroup .split-preset-btn').forEach((btn) => btn.classList.toggle('active', btn.dataset.width === widthVal));
   if (save && !state.readonly && state.store.settings.sidebarWidth !== widthVal) {
     state.store.settings.sidebarWidth = widthVal;
     persistStore();
@@ -612,6 +640,7 @@ function updateCounts() {
 function refreshMap() {
   if (!mapEngine?.ready) return;
   mapEngine.renderCompany(state.store.company);
+  mapEngine.setCommuteMode(state.commuteMode);
   mapEngine.renderPlaces(state.store.places, state.filterKind, state.spotCategoryFilter);
   mapEngine.setSelection(state.selectedId, state.selectedClusterId);
 }
@@ -657,10 +686,74 @@ function refreshAll() {
   renderSpotSubFilter();
   renderPlaceList();
   refreshMap();
+  renderPeek();
 }
 
 // ==================== 卡片列表 ====================
 const EMPTY_ILLUSTRATION = `<div class="empty-emoji" aria-hidden="true">🗺️ 🏠 📍</div>`;
+
+// —— 备注：去掉小红书分享样板文字，链接变成可点的「🔗链接」 ——
+const NOTE_BOILERPLATE = [
+  /Copy and open rednote to view[^\n]*/gi,
+  /复制后打开【?小红书】?查看笔记[！!]?/g,
+  /复制本条信息[^\n]*/g,
+  /打开【?小红书】?[^\n]{0,12}查看[^\n]*/g
+];
+const URL_RE = /https?:\/\/[^\s，。！？、）)\]】"'<>]+/g;
+
+function cleanNotesText(raw = '') {
+  let s = String(raw || '');
+  for (const re of NOTE_BOILERPLATE) s = s.replace(re, ' ');
+  return s.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function renderNotesHtml(raw = '') {
+  const s = cleanNotesText(raw);
+  if (!s) return '';
+  let html = '';
+  let last = 0;
+  for (const m of s.matchAll(URL_RE)) {
+    html += escapeHtml(s.slice(last, m.index));
+    const url = safeUrl(m[0]);
+    html += url ? `<a class="note-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${icon('i-link')}链接</a>` : escapeHtml(m[0]);
+    last = m.index + m[0].length;
+  }
+  html += escapeHtml(s.slice(last));
+  return html.replace(/\s*\.{3,}\s*/g, '… ').trim();
+}
+
+function firstUrlIn(text = '') {
+  const m = String(text || '').match(URL_RE);
+  return m ? safeUrl(m[0]) : '';
+}
+
+// 备注第一句（去掉链接与样板文字），用于同名房源的行标题
+function notesHead(raw = '', max = 26) {
+  const s = cleanNotesText(raw).replace(URL_RE, ' ').replace(/#\S+/g, ' ').trim();
+  if (!s) return '';
+  const first = s.split(/[！!。\n]|\.{3,}|…/).map((x) => x.trim()).find((x) => x.length >= 2) || '';
+  return first.length > max ? first.slice(0, max - 1) + '…' : first;
+}
+
+function navUrlFor(p) {
+  const near = state.myLocation && distanceMeters(state.myLocation.lng, state.myLocation.lat, p.lng, p.lat) <= 1500;
+  return `https://uri.amap.com/navigation?to=${p.lng},${p.lat},${encodeURIComponent(cleanDisplayTitle(p.name))}&mode=${
+    near ? 'walk' : 'bus'
+  }&coordinate=gaode&callnative=1`;
+}
+
+function statusBtnHtml(p) {
+  const st = placeStatus(p);
+  const meta = PLACE_STATUS[st];
+  if (state.readonly) {
+    return st ? `<span class="status-chip st-${st}" title="看房状态：${meta.label}">${icon(meta.icon)}</span>` : '';
+  }
+  const next = STATUS_CYCLE[(STATUS_CYCLE.indexOf(st) + 1) % STATUS_CYCLE.length];
+  const title = `看房状态：${meta ? meta.label : '未标记'}（点一下切换为「${next ? PLACE_STATUS[next].label : '未标记'}」）`;
+  return `<button type="button" class="status-btn ${st ? `st-${st}` : 'is-empty'}" data-action="cycle-status" data-id="${escapeHtml(
+    p.id
+  )}" title="${title}" aria-label="${title}">${st ? icon(meta.icon) : '<span class="status-empty">标记</span>'}</button>`;
+}
 
 function renderCommute(p) {
   if (p.kind === 'spot') return '';
@@ -673,27 +766,30 @@ function renderCommute(p) {
     return state.readonly
       ? ''
       : `<div class="pc-commute-pending">${icon('i-route')}暂无通勤数据
-          <button class="card-link-btn" data-action="recalc-commute" data-id="${escapeHtml(p.id)}" style="margin-left:auto">重新测算</button></div>`;
+          <button class="card-link-btn push-right" data-action="recalc-commute" data-id="${escapeHtml(p.id)}">重新测算</button></div>`;
   }
 
   const bikeMin = cycling?.durationMin;
   const ebikeMin = ebikeMinutes(cycling?.distanceMeters);
   const transitMin = transit?.durationMin;
-  const values = [bikeMin, ebikeMin, transitMin].filter((v) => Number.isFinite(v));
-  const fastest = values.length ? Math.min(...values) : null;
   const km = cycling?.distanceMeters ? (cycling.distanceMeters / 1000).toFixed(1) : '';
-  const routeKey = (mode) => `${p.id}:${mode}`;
 
   const seg = ({ mode, iconId, title, min, sub, action, routeMode }) => {
     const has = Number.isFinite(min);
     const classes = ['cm-seg'];
-    if (has && min === fastest) classes.push('is-fastest');
-    if (state.activeRoute === routeKey(routeMode) && mode !== 'ebike') classes.push('is-active');
+    // 与地图标签同一口径的那一段高亮
+    if (has && mode === state.commuteMode) classes.push('is-fastest');
+    const routeKey = mode !== 'ebike' ? `${p.id}:${routeMode}` : '';
+    if (routeKey && state.activeRoute === routeKey) classes.push('is-active');
     return `
-      <button type="button" class="${classes.join(' ')}" ${has ? `data-action="${action}" data-id="${escapeHtml(p.id)}"` : 'disabled'}
+      <button type="button" class="${classes.join(' ')}" ${routeKey ? `data-route="${escapeHtml(routeKey)}"` : ''} ${
+      has ? `data-action="${action}" data-id="${escapeHtml(p.id)}"` : 'disabled'
+    }
         title="${has ? `在地图上画出${title}路线` : `暂无${title}数据`}">
         <span class="cm-head">${icon(iconId)}${title}</span>
-        <span class="cm-main"><i class="cm-dot ${timeClass(min)}"></i><span class="cm-value">${has ? min : '—'}</span><span class="cm-unit">${has ? '分' : ''}</span></span>
+        <span class="cm-main"><i class="cm-dot ${commuteTier(min, mode)}"></i><span class="cm-value">${has ? min : '—'}</span><span class="cm-unit">${
+      has ? '分' : ''
+    }</span></span>
         <span class="cm-sub">${escapeHtml(sub || '')}</span>
       </button>`;
   };
@@ -706,153 +802,518 @@ function renderCommute(p) {
     </div>`;
 }
 
+function renderNearbyChips(p) {
+  const id = escapeHtml(p.id);
+  return NEARBY_TYPES.map((nt) => {
+    const active = state.activeNearbyKey === `${p.id}_${nt.key}`;
+    return `<button type="button" class="nearby-chip ${active ? 'active' : ''}" style="--chip:${safeColor(nt.color)}"
+      data-action="show-nearby" data-id="${id}" data-nkey="${nt.key}" title="附近 800 米的${nt.label}">
+      ${icon(nt.icon)}${nt.label}${active && state.nearbyCount ? `<span class="chip-count"> ${state.nearbyCount}</span>` : ''}</button>`;
+  }).join('');
+}
+
+function renderGallery(p, max = 4) {
+  const id = escapeHtml(p.id);
+  const imgs = (Array.isArray(p.images) ? p.images : []).filter(isValidImgName);
+  if (!imgs.length) return '';
+  return `<div class="pc-gallery">
+    ${imgs
+      .slice(0, max)
+      .map(
+        (fname, gIdx) => `
+        <button type="button" class="pc-thumb" data-action="open-lightbox" data-id="${id}" data-img-idx="${gIdx}" title="点击放大查看（共 ${imgs.length} 张）">
+          <img src="${imageUrl(fname)}" alt="${escapeHtml(p.name)} 实拍图 ${gIdx + 1}" loading="lazy" decoding="async" />
+          ${gIdx === max - 1 && imgs.length > max ? `<span class="pc-thumb-more">+${imgs.length - max}</span>` : ''}
+        </button>`
+      )
+      .join('')}
+  </div>`;
+}
+
+function ownerActionsHtml(id) {
+  if (state.readonly) return '';
+  return `<div class="pc-footer-group pc-owner-actions">
+    <button class="card-link-btn icon-only" data-action="edit" data-id="${id}" title="修改" aria-label="修改">${icon('i-pencil')}</button>
+    <button class="card-link-btn icon-only danger" data-action="delete" data-id="${id}" title="删除" aria-label="删除">${icon('i-trash')}</button>
+  </div>`;
+}
+
+function distanceToMeHtml(p) {
+  if (!state.myLocation || !Number.isFinite(p?.lng)) return '';
+  const d = distanceMeters(state.myLocation.lng, state.myLocation.lat, p.lng, p.lat);
+  return `<span class="num">距你 ${formatDistance(d)}</span>`;
+}
+
+// 独立卡片：未归入小区分组的区域 / 房子 / 重要地点
 function renderCard(p, i, ctx = {}) {
   const isSpot = p.kind === 'spot';
   const meta = isSpot ? getSpotCategoryMeta(p) : PLACE_KINDS[p.kind] || PLACE_KINDS.area;
   const isSelected = !state.selectedClusterId && state.selectedId === p.id;
   const id = escapeHtml(p.id);
   const conf = !isSpot ? boundaryConfidence(p.boundary) : null;
+  const st = placeStatus(p);
 
-  const kindLabel = ctx.inCluster && p.kind === 'area' ? '小区总览' : meta.label;
   const kindTagHtml = isSpot
     ? `<span class="pc-kind is-spot-cat">${icon(meta.icon)}${escapeHtml(meta.label)}</span>`
-    : `<span class="pc-kind">${kindLabel}</span>`;
+    : `<span class="pc-kind">${meta.label}</span>`;
   const metaBits = [kindTagHtml];
-  if (!ctx.inCluster && p.kind === 'area' && ctx.houseCount > 0) {
+  if (p.kind === 'area' && ctx.houseCount > 0) {
     metaBits.push(
       `<button type="button" class="pc-inline-house-pill" data-action="jump-area-houses" data-id="${id}" title="查看该小区下的 ${ctx.houseCount} 套具体房源">${icon(
         'i-house'
       )}${ctx.houseCount} 套房源</button>`
     );
   }
-  if (!ctx.inCluster && p.kind === 'house' && ctx.parentArea) {
+  if (p.kind === 'house' && ctx.parentArea) {
     metaBits.push(`<span>所属 ${escapeHtml(cleanDisplayTitle(ctx.parentArea.name))}</span>`);
   }
   const area = !isSpot ? formatArea(p.boundary?.areaSqm) : '';
   if (area) metaBits.push(`<span class="num">${area}</span>`);
   if (conf === 'estimate') metaBits.push(`<span class="pc-estimate" title="未找到精确地块轮廓，图上为按面积估算的范围">${icon('i-dashed')}范围为估算</span>`);
-  if (state.myLocation && Number.isFinite(p.lng)) {
-    const d = distanceMeters(state.myLocation.lng, state.myLocation.lat, p.lng, p.lat);
-    metaBits.push(`<span class="num">距你 ${formatDistance(d)}</span>`);
-  }
+  const toMe = distanceToMeHtml(p);
+  if (toMe) metaBits.push(toMe);
   const metaHtml = metaBits.join('<span class="pc-sep">·</span>');
 
-  const nearbyHtml = NEARBY_TYPES.map((nt) => {
-    const active = isSelected && state.activeNearbyKey === `${p.id}_${nt.key}`;
-    return `<button type="button" class="nearby-chip ${active ? 'active' : ''}" style="--chip:${safeColor(nt.color)}"
-      data-action="show-nearby" data-id="${id}" data-nkey="${nt.key}" title="附近 800 米的${nt.label}">
-      ${icon(nt.icon)}${nt.label}${active ? ` <span class="chip-count">${state.nearbyCount}</span>` : ''}</button>`;
-  }).join('');
-
-  const link = safeUrl(p.link);
-  const navUrl = `https://uri.amap.com/navigation?to=${p.lng},${p.lat},${encodeURIComponent(p.name)}&mode=bus&coordinate=gaode&callnative=1`;
-
-  const imgs = (Array.isArray(p.images) ? p.images : []).filter(isValidImgName);
-  const galleryHtml =
-    imgs.length > 0
-      ? `<div class="pc-gallery">
-          ${imgs
-            .slice(0, 4)
-            .map(
-              (fname, gIdx) => `
-              <button type="button" class="pc-thumb" data-action="open-lightbox" data-id="${id}" data-img-idx="${gIdx}" title="点击放大查看（共 ${imgs.length} 张）">
-                <img src="${imageUrl(fname)}" alt="${escapeHtml(p.name)} 实拍图 ${gIdx + 1}" loading="lazy" decoding="async" />
-                ${gIdx === 3 && imgs.length > 4 ? `<span class="pc-thumb-more">+${imgs.length - 4}</span>` : ''}
-              </button>`
-            )
-            .join('')}
-        </div>`
-      : '';
-
+  const link = safeUrl(p.link) || firstUrlIn(p.notes);
+  const { main: priceMain, note: priceNote } = priceParts(p.price);
+  const notesHtml = renderNotesHtml(p.notes);
   const spotStyleVars = isSpot ? `;--kind:${meta.color};--kind-ink:${meta.ink};--kind-soft:${meta.soft}` : '';
 
   return `
-    <article class="place-card kind-${escapeHtml(p.kind || 'area')} ${isSelected ? 'selected' : ''} ${
+    <article class="place-card kind-${escapeHtml(p.kind || 'area')} ${isSelected ? 'selected' : ''} ${st ? `st-${st}` : ''} ${
     state.hoverId === p.id ? 'is-hover' : ''
   } ${state.listAnimated ? 'no-anim' : ''}" data-place-id="${id}" style="--i:${Math.min(i, 12)}${spotStyleVars}" tabindex="0">
       <div class="pc-top">
-        <div style="min-width:0">
-          <div class="pc-title">${escapeHtml(cleanDisplayTitle(p.name))}</div>
+        <div class="pc-head">
+          <div class="pc-title" title="${escapeHtml(cleanDisplayTitle(p.name))}">${escapeHtml(cleanDisplayTitle(p.name))}</div>
           <div class="pc-meta">${metaHtml}</div>
         </div>
-        ${p.price ? `<span class="pc-price">${formatPrice(p.price)}</span>` : ''}
+        <div class="pc-top-right">
+          ${statusBtnHtml(p)}
+          ${priceMain ? `<span class="pc-price">${priceMain}</span>` : ''}
+        </div>
       </div>
-      ${p.address ? `<div class="pc-meta" style="margin-top:-6px"><span class="pc-addr-text" title="${escapeHtml(p.address)}">${escapeHtml(p.address)}</span></div>` : ''}
+      ${priceNote ? `<div class="pc-price-note">${icon('💰')}${escapeHtml(priceNote)}</div>` : ''}
+      ${p.address ? `<div class="pc-meta pc-addr-row"><span class="pc-addr-text" title="${escapeHtml(p.address)}">${escapeHtml(p.address)}</span></div>` : ''}
       ${renderCommute(p)}
-      ${p.notes ? `<div class="pc-notes">${escapeHtml(p.notes)}</div>` : ''}
-      ${galleryHtml}
-      <div class="pc-nearby">
+      ${notesHtml ? `<div class="pc-notes">${notesHtml}</div>` : ''}
+      ${renderGallery(p)}
+      ${
+        !isSpot
+          ? `<div class="pc-nearby">
         <span class="nearby-label">附近 800m</span>
-        <div class="nearby-chips">${nearbyHtml}</div>
-      </div>
+        <div class="nearby-chips">${renderNearbyChips(p)}</div>
+      </div>`
+          : ''
+      }
       <div class="pc-footer">
         <div class="pc-footer-group">
           ${link ? `<a class="card-link-btn" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${icon('i-link')}房源帖</a>` : ''}
-          <a class="card-link-btn" href="${escapeHtml(navUrl)}" target="_blank" rel="noopener" title="用高德地图导航过去">${icon('i-navigate')}导航</a>
+          <a class="card-link-btn" href="${escapeHtml(navUrlFor(p))}" target="_blank" rel="noopener" title="用高德地图导航过去">${icon('i-navigate')}导航</a>
           ${
             !state.readonly && p.kind === 'area'
               ? `<button class="card-link-btn" data-action="add-house-here" data-id="${id}">${icon('i-plus')}记一套房</button>`
               : ''
           }
         </div>
-        ${
-          !state.readonly
-            ? `<div class="pc-footer-group pc-owner-actions">
-                <button class="card-link-btn icon-only" data-action="edit" data-id="${id}" title="修改" aria-label="修改">${icon('i-pencil')}</button>
-                <button class="card-link-btn icon-only danger" data-action="delete" data-id="${id}" title="删除" aria-label="删除">${icon('i-trash')}</button>
-              </div>`
-            : ''
-        }
+        ${ownerActionsHtml(id)}
       </div>
     </article>`;
 }
 
-function renderClusterSection({ clusterId, title, area, houses, startIdx = 0 }) {
+// 去掉与小区名重复的前缀；与小区同名时退回用备注第一句区分
+function houseRowTitle(h, area, houses) {
+  const full = cleanDisplayTitle(h.name);
+  const squash = (s) => s.replace(/[·\s\-—－]/g, '').replace(/\(.*?\)|（.*?）/g, '');
+  const candidates = [];
+  if (area) {
+    const an = cleanDisplayTitle(area.name);
+    candidates.push(an, an.replace(/[·\s]/g, ''), an.replace(/\(.*?\)|（.*?）/g, '').trim());
+  }
+  const pre = commonTitlePrefix(houses);
+  if (pre) candidates.push(pre);
+  for (const c of [...new Set(candidates.filter(Boolean))].sort((a, b) => b.length - a.length)) {
+    if (full.startsWith(c)) {
+      const rest = full.slice(c.length).replace(/^[\s·\-—－:：,，]+/, '').trim();
+      if (rest.length >= 2) return { text: rest, fromNotes: false };
+    }
+  }
+  const head = notesHead(h.notes);
+  const sameAsArea = area && squash(full) === squash(cleanDisplayTitle(area.name));
+  const dupInGroup = houses.filter((x) => squash(cleanDisplayTitle(x.name)) === squash(full)).length > 1;
+  if ((sameAsArea || dupInGroup) && head) return { text: head, fromNotes: true };
+  return { text: full, fromNotes: false };
+}
+
+function renderHouseRow(h, { area, houses, sharedPlace }) {
+  const id = escapeHtml(h.id);
+  const open = state.openRows.has(h.id);
+  const selected = !state.selectedClusterId && state.selectedId === h.id;
+  const st = placeStatus(h);
+  const { text: title, fromNotes } = houseRowTitle(h, area, houses);
+  const { main: priceMain, note: priceNote } = priceParts(h.price);
+  const imgs = (Array.isArray(h.images) ? h.images : []).filter(isValidImgName);
+  const link = safeUrl(h.link) || firstUrlIn(h.notes);
+  const notesHtml = renderNotesHtml(h.notes);
+
+  const thumbs = imgs.length
+    ? `<span class="hr-thumbs">${imgs
+        .slice(0, 2)
+        .map(
+          (fname, gIdx) => `<button type="button" class="hr-thumb" data-action="open-lightbox" data-id="${id}" data-img-idx="${gIdx}" title="看实拍（共 ${imgs.length} 张）">
+            <img src="${imageUrl(fname)}" alt="" loading="lazy" decoding="async" />${
+            gIdx === 1 && imgs.length > 2 ? `<span class="pc-thumb-more">+${imgs.length - 2}</span>` : ''
+          }</button>`
+        )
+        .join('')}</span>`
+    : '';
+
+  // 这套离共用通勤测算点较远时才单独标出自己的通勤
+  let ownCommute = '';
+  if (sharedPlace && sharedPlace.id !== h.id && h.commute && distanceMeters(h.lng, h.lat, sharedPlace.lng, sharedPlace.lat) > 150) {
+    const pick = pickCommute(h.commute, state.commuteMode);
+    if (pick) ownCommute = `<span class="hr-own-commute" title="这套离小区测算点较远，单独测算">${icon(COMMUTE_MODES[pick.mode].icon)}${pick.min}′</span>`;
+  }
+
+  const detail = open
+    ? `<div class="hr-detail">
+        ${priceNote ? `<div class="pc-price-note">${icon('💰')}${escapeHtml(priceNote)}</div>` : ''}
+        ${notesHtml ? `<div class="pc-notes">${notesHtml}</div>` : ''}
+        ${renderGallery(h, 8)}
+        <div class="pc-footer">
+          <div class="pc-footer-group">
+            ${link ? `<a class="card-link-btn" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${icon('i-link')}房源帖</a>` : ''}
+            <a class="card-link-btn" href="${escapeHtml(navUrlFor(h))}" target="_blank" rel="noopener">${icon('i-navigate')}导航</a>
+          </div>
+          ${ownerActionsHtml(id)}
+        </div>
+      </div>`
+    : !fromNotes && notesHtml
+    ? `<div class="hr-note">${notesHtml}</div>`
+    : '';
+
+  return `
+    <article class="house-row ${open ? 'is-open' : ''} ${selected ? 'selected' : ''} ${st ? `st-${st}` : ''} ${
+    state.hoverId === h.id ? 'is-hover' : ''
+  }" data-place-id="${id}" tabindex="0">
+      <div class="hr-main" data-action="toggle-row" data-id="${id}" title="${escapeHtml(cleanDisplayTitle(h.name))}">
+        <span class="hr-price ${priceMain ? '' : 'is-empty'}" ${priceNote ? `title="${escapeHtml(priceNote)}"` : ''}>${priceMain || '未填价'}</span>
+        <span class="hr-title">${escapeHtml(title)}</span>
+        ${ownCommute}
+        ${thumbs}
+        <span class="hr-tail">
+          ${statusBtnHtml(h)}
+          ${link && !open ? `<a class="card-link-btn icon-only" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" title="打开房源帖">${icon('i-link')}</a>` : ''}
+          <span class="hr-chevron" aria-hidden="true">${open ? '▴' : '▾'}</span>
+        </span>
+      </div>
+      ${detail}
+    </article>`;
+}
+
+function clusterMembers(cid = '') {
+  const g = groupCommunityPlaces(state.store.places);
+  if (cid.startsWith('cluster_h_')) {
+    const grp = g.orphanClusters.find((x) => x.length > 1 && `cluster_h_${x[0].id}` === cid);
+    return grp ? { area: null, houses: grp, title: commonTitlePrefix(grp) || cleanDisplayTitle(grp[0].name) } : null;
+  }
+  const area = g.areas.find((a) => `cluster_${a.id}` === cid);
+  if (!area) return null;
+  return { area, houses: g.areaToHouses.get(area.id) || [], title: cleanDisplayTitle(area.name) };
+}
+
+// ==================== 手机抽屉最低档：当前地块速览 ====================
+function selectionSummary() {
+  if (state.selectedClusterId) {
+    const g = clusterMembers(state.selectedClusterId);
+    if (g) {
+      const anchor = g.area || g.houses[0];
+      return {
+        title: g.title,
+        kind: 'area',
+        houseCount: g.houses.length,
+        place: anchor,
+        commute: g.area?.commute || g.houses.find((h) => h.commute)?.commute || null,
+        price: summarizeClusterPrices(g.houses) || priceParts(g.area?.price).main,
+        status: groupStatus(g.area, g.houses),
+        images: clusterImages(g.area, g.houses)
+      };
+    }
+  }
+  const p = state.selectedId ? findPlace(state.selectedId) : null;
+  if (!p) return null;
+  const parent = p.kind === 'house' ? groupCommunityPlaces(state.store.places).houseToArea.get(p.id) : null;
+  const imgs = (Array.isArray(p.images) ? p.images : []).filter(isValidImgName);
+  return {
+    title: cleanDisplayTitle(p.name),
+    kind: p.kind,
+    houseCount: 0,
+    place: p,
+    commute: parent?.commute || p.commute || null,
+    price: priceParts(p.price).main,
+    status: placeStatus(p),
+    images: imgs.map((f) => ({ f, title: '' }))
+  };
+}
+
+function renderPeek() {
+  const el = $('sheetPeek');
+  if (!el) return;
+  const s = selectionSummary();
+  document.body.classList.toggle('has-peek-selection', Boolean(s));
+  if (!s) {
+    el.innerHTML = '';
+    return;
+  }
+  const isSpot = s.kind === 'spot';
+  const kindIcon = isSpot ? getSpotCategoryMeta(s.place).icon : s.kind === 'house' ? 'i-house' : 'i-area';
+  const commuteHtml = isSpot
+    ? ''
+    : COMMUTE_MODE_ORDER.map((m) => {
+        const v = commuteMinutes(s.commute, m);
+        if (v == null) return '';
+        return `<span class="peek-cm ${m === state.commuteMode ? 'is-primary' : ''}">${icon(COMMUTE_MODES[m].icon)}<b class="${commuteTier(v, m)}">${v}</b>′</span>`;
+      }).join('');
+  const toMe = distanceToMeHtml(s.place);
+  const thumbs = s.images
+    .slice(0, 4)
+    .map(
+      (x, i) => `<button type="button" class="peek-thumb" data-action="peek-img" data-idx="${i}" aria-label="看实拍">
+        <img src="${imageUrl(x.f)}" alt="" loading="lazy" decoding="async" />${i === 3 && s.images.length > 4 ? `<span class="pc-thumb-more">+${s.images.length - 4}</span>` : ''}
+      </button>`
+    )
+    .join('');
+  el.innerHTML = `
+    <div class="peek-card" data-action="peek-expand">
+      <div class="peek-row1">
+        <span class="peek-kind">${icon(kindIcon)}</span>
+        <strong class="peek-title">${escapeHtml(s.title)}</strong>
+        ${s.houseCount ? `<span class="ac-badge">${icon('i-house')}${s.houseCount}套</span>` : ''}
+        ${s.status ? `<span class="peek-status">${icon(PLACE_STATUS[s.status].icon)}</span>` : ''}
+        ${s.price ? `<span class="peek-price num">${s.price}</span>` : ''}
+        <button type="button" class="peek-close" data-action="peek-close" aria-label="取消选中">${icon('i-x')}</button>
+      </div>
+      ${commuteHtml || toMe ? `<div class="peek-row2">${commuteHtml}${toMe ? `<span class="peek-dist">${toMe}</span>` : ''}</div>` : ''}
+      <div class="peek-row3">
+        <div class="peek-thumbs">${thumbs || `<span class="peek-hint">上滑查看详情</span>`}</div>
+        <a class="btn btn-quiet btn-sm peek-nav" href="${escapeHtml(navUrlFor(s.place))}" target="_blank" rel="noopener">${icon('i-navigate')}导航</a>
+      </div>
+    </div>`;
+  el._images = s.images;
+  el._title = s.title;
+}
+
+function clusterImages(area, houses) {
+  const list = [];
+  for (const p of [...houses, ...(area ? [area] : [])]) {
+    const t = p === area ? '小区' : houseRowTitle(p, area, houses).text;
+    for (const f of (Array.isArray(p.images) ? p.images : []).filter(isValidImgName)) list.push({ f, title: t });
+  }
+  return list;
+}
+
+// 小区分组框：公共属性（通勤 / 占地 / 周边）只在框头出现一次，每套房子压成一行比价
+function renderClusterSection({ clusterId, title, area, houses }) {
   const collapsed = state.collapsedClusters.has(clusterId);
   const isActive = state.selectedClusterId === clusterId;
   const isHover = state.hoverId === clusterId;
-  const priceRange = summarizeClusterPrices(houses);
   const cid = escapeHtml(clusterId);
-  let idx = startIdx;
+  const priceRange = summarizeClusterPrices(houses);
+  const gStatus = groupStatus(area, houses);
+  const sharedPlace = area && (area.commute || !houses.some((h) => h.commute)) ? area : houses.find((h) => h.commute) || area || houses[0];
+  const areaSqm = formatArea((area || houses.find((h) => h.boundary))?.boundary?.areaSqm);
+  const toMe = distanceToMeHtml(sharedPlace);
+  const imgCount = clusterImages(area, houses).length;
 
-  const cardsHtml = [
-    area ? renderCard(area, idx++, { inCluster: true, houseCount: houses.length }) : '',
-    ...(collapsed ? [] : houses.map((h) => renderCard(h, idx++, { inCluster: true, parentArea: area })))
-  ].join('');
+  // 组内按租金从低到高，已排除的沉底
+  const sortedHouses = [...houses].sort((a, b) => {
+    const na = placeStatus(a) === 'no';
+    const nb = placeStatus(b) === 'no';
+    if (na !== nb) return na ? 1 : -1;
+    const pa = rentBounds(a.price)?.[0];
+    const pb = rentBounds(b.price)?.[0];
+    if (pa == null && pb == null) return (b.createdAt || 0) - (a.createdAt || 0);
+    if (pa == null) return 1;
+    if (pb == null) return -1;
+    return pa - pb;
+  });
 
-  return {
-    nextIdx: idx,
-    html: `
-    <section class="area-cluster ${isActive ? 'is-cluster-active' : ''} ${isHover ? 'is-hover' : ''} ${
-      collapsed ? 'is-collapsed' : ''
-    }" data-cluster-id="${cid}">
+  const areaNotes = area ? renderNotesHtml(area.notes) : '';
+  const areaPrice = area ? priceParts(area.price).main : '';
+  const areaLink = area ? safeUrl(area.link) : '';
+  const areaExtra =
+    area && (areaNotes || areaPrice || areaLink || (area.images || []).length)
+      ? `<div class="ac-area-extra">
+          ${areaPrice ? `<span class="ac-area-price">小区参考价 ${areaPrice}</span>` : ''}
+          ${areaNotes ? `<span class="ac-area-notes">${areaNotes}</span>` : ''}
+          ${areaLink ? `<a class="card-link-btn" href="${escapeHtml(areaLink)}" target="_blank" rel="noopener noreferrer">${icon('i-link')}链接</a>` : ''}
+          ${renderGallery(area, 3)}
+        </div>`
+      : '';
+
+  const metaBits = [
+    priceRange ? `<span class="ac-price num">${escapeHtml(priceRange)}</span>` : '',
+    areaSqm ? `<span class="num">${areaSqm}</span>` : '',
+    toMe
+  ].filter(Boolean);
+
+  return `
+    <section class="area-cluster ${isActive ? 'is-cluster-active' : ''} ${isHover ? 'is-hover' : ''} ${collapsed ? 'is-collapsed' : ''} ${
+    gStatus === 'no' ? 'st-no' : ''
+  }" data-cluster-id="${cid}">
       <header class="area-cluster-head" data-action="focus-cluster" data-cluster-id="${cid}" title="点击在地图定位该小区">
         <div class="ac-title-wrap">
           <span class="ac-lead">${icon('i-area')}</span>
           <strong class="ac-title">${escapeHtml(title)}</strong>
-          <span class="ac-badge">${icon('i-house')}${houses.length} 套房源</span>
-          ${priceRange ? `<span class="ac-price num">${escapeHtml(priceRange)}</span>` : ''}
+          ${area ? statusBtnHtml(area) : ''}
+          <span class="ac-badge">${icon('i-house')}${houses.length} 套</span>
+          ${metaBits.length ? `<span class="ac-meta">${metaBits.join('<span class="pc-sep">·</span>')}</span>` : ''}
         </div>
         <div class="ac-actions">
           ${
-            !state.readonly && area
-              ? `<button type="button" class="card-link-btn" data-action="add-house-here" data-id="${escapeHtml(area.id)}">${icon(
-                  'i-plus'
-                )}记一套房</button>`
+            imgCount
+              ? `<button type="button" class="card-link-btn" data-action="cluster-gallery" data-cluster-id="${cid}" title="把组内所有房子的实拍合在一起看">${icon(
+                  '🖼️'
+                )}实拍 ${imgCount}</button>`
               : ''
           }
+          ${
+            !state.readonly && area
+              ? `<button type="button" class="card-link-btn" data-action="add-house-here" data-id="${escapeHtml(area.id)}">${icon('i-plus')}记一套</button>`
+              : ''
+          }
+          ${area ? ownerActionsHtml(escapeHtml(area.id)) : ''}
           <button type="button" class="ac-toggle-btn" data-action="toggle-cluster" data-cluster-id="${cid}">
-            ${collapsed ? `展开 ${houses.length} 套` : '收起房源'}
+            ${collapsed ? `展开 ${houses.length} 套` : '收起'}
           </button>
         </div>
       </header>
-      <div class="area-cluster-grid">${cardsHtml}</div>
-    </section>`
+      ${
+        collapsed
+          ? ''
+          : `<div class="ac-shared">
+        ${renderCommute(sharedPlace)}
+        <div class="pc-nearby">
+          <span class="nearby-label">附近 800m</span>
+          <div class="nearby-chips">${renderNearbyChips(sharedPlace)}</div>
+        </div>
+      </div>
+      ${areaExtra}
+      <div class="house-rows">${sortedHouses.map((h) => renderHouseRow(h, { area, houses, sharedPlace })).join('')}</div>`
+      }
+    </section>`;
+}
+
+// —— 排序 ——
+function effectiveSortKey() {
+  return state.sortKey === 'near' && !state.myLocation ? 'recent' : state.sortKey;
+}
+
+function blockSortValue(b, key) {
+  if (key === 'commute') return commuteMinutes(b.commute, state.commuteMode);
+  if (key === 'price') return b.priceMin;
+  if (key === 'near' && state.myLocation && Number.isFinite(b.lng)) {
+    return distanceMeters(state.myLocation.lng, state.myLocation.lat, b.lng, b.lat);
+  }
+  return null;
+}
+
+function sortBlocks(blocks) {
+  const key = effectiveSortKey();
+  blocks.sort((a, b) => {
+    if (key === 'recent') return b.sortTime - a.sortTime;
+    const va = blockSortValue(a, key);
+    const vb = blockSortValue(b, key);
+    if (va == null && vb == null) return b.sortTime - a.sortTime;
+    if (va == null) return 1;
+    if (vb == null) return -1;
+    return va - vb || b.sortTime - a.sortTime;
+  });
+  return blocks;
+}
+
+function clusterBlock(clusterId, title, area, houses) {
+  const anchor = area || houses[0];
+  const range = rentRangeOf(livePriced(houses));
+  return {
+    type: 'cluster',
+    sortTime: Math.max(area?.createdAt || 0, ...houses.map((h) => h.createdAt || 0)),
+    clusterId,
+    title,
+    area,
+    houses,
+    commute: area?.commute || houses.find((h) => h.commute)?.commute || null,
+    priceMin: range ? range[0] : rentBounds(area?.price)?.[0] ?? null,
+    lng: anchor.lng,
+    lat: anchor.lat,
+    status: groupStatus(area, houses)
   };
+}
+
+function cardBlock(place, extra = {}) {
+  return {
+    type: 'card',
+    sortTime: place.createdAt || 0,
+    place,
+    commute: place.commute || null,
+    priceMin: rentBounds(place.price)?.[0] ?? null,
+    lng: place.lng,
+    lat: place.lat,
+    status: placeStatus(place),
+    ...extra
+  };
+}
+
+function nearestInfo() {
+  if (!state.myLocation || !inShenzhen(state.myLocation.lng, state.myLocation.lat)) return null;
+  let best = null;
+  for (const p of state.store.places) {
+    if (p.kind === 'spot' || placeStatus(p) === 'no') continue;
+    const d = distanceMeters(state.myLocation.lng, state.myLocation.lat, p.lng, p.lat);
+    if (!best || d < best.d) best = { d, p };
+  }
+  return best;
+}
+
+function renderSortRow() {
+  const el = $('sortRow');
+  if (!el) return;
+  const key = effectiveSortKey();
+  const mode = COMMUTE_MODES[state.commuteMode];
+  const opts = [
+    { key: 'recent', label: '最新', title: '按添加时间' },
+    { key: 'commute', label: `通勤${icon(mode.icon)}`, title: `按${mode.label}通勤从快到慢（再点一次切换 🛵 / 🚲 / 🚇 口径，地图标签同步）` },
+    { key: 'price', label: '租金', title: '按租金从低到高（自动合计管理费、网费）' },
+    ...(state.myLocation ? [{ key: 'near', label: '离我', title: '按离我当前位置由近到远' }] : [])
+  ];
+  const nearest = nearestInfo();
+  el.innerHTML = `
+    <span class="sort-hint">${
+      nearest
+        ? `${icon('i-locate')}最近：<b>${escapeHtml(cleanDisplayTitle(nearest.p.name))}</b><span class="num">${formatDistance(nearest.d)}</span>`
+        : ''
+    }</span>
+    <div class="sort-opts" role="group" aria-label="排序">
+      <span class="sort-label">排序</span>
+      ${opts
+        .map((o) => `<button type="button" class="sort-opt ${key === o.key ? 'active' : ''}" data-sort="${o.key}" title="${escapeHtml(o.title)}">${o.label}</button>`)
+        .join('')}
+    </div>`;
+}
+
+function renderBlocks(blocks) {
+  let idx = 0;
+  return blocks
+    .map((b) => {
+      if (b.type === 'cluster') return renderClusterSection(b);
+      return renderCard(b.place, idx++, { houseCount: b.houseCount || 0, parentArea: b.parentArea });
+    })
+    .join('');
 }
 
 function renderPlaceList() {
   const container = $('placeListContainer');
+  renderSortRow();
   const grouping = groupCommunityPlaces(state.store.places);
   let list = [...state.store.places];
   if (state.filterKind !== 'all') list = list.filter((p) => p.kind === state.filterKind);
@@ -877,159 +1338,145 @@ function renderPlaceList() {
     return;
   }
 
-  // 「全部」视图：把同一小区的「找房区域 + 具体房源」自动归拢在同一个小区分组框内并排对比
+  const blocks = [];
   if (state.filterKind === 'all') {
-    const blocks = [];
+    // 「全部」视图：同一小区的「找房区域 + 具体房源」归拢在同一个小区分组框内
     for (const a of grouping.areas) {
       const children = grouping.areaToHouses.get(a.id) || [];
-      if (children.length > 0) {
-        const sortTime = Math.max(a.createdAt || 0, ...children.map((h) => h.createdAt || 0));
-        blocks.push({
-          type: 'cluster',
-          sortTime,
-          clusterId: `cluster_${a.id}`,
-          title: cleanDisplayTitle(a.name),
-          area: a,
-          houses: children
-        });
-      } else {
-        blocks.push({ type: 'card', sortTime: a.createdAt || 0, place: a });
-      }
+      if (children.length > 0) blocks.push(clusterBlock(`cluster_${a.id}`, cleanDisplayTitle(a.name), a, children));
+      else blocks.push(cardBlock(a));
     }
     for (const grp of grouping.orphanClusters) {
-      if (grp.length > 1) {
-        blocks.push({
-          type: 'cluster',
-          sortTime: Math.max(...grp.map((h) => h.createdAt || 0)),
-          clusterId: `cluster_h_${grp[0].id}`,
-          title: cleanDisplayTitle(grp[0].name),
-          area: null,
-          houses: grp
-        });
-      } else {
-        blocks.push({ type: 'card', sortTime: grp[0].createdAt || 0, place: grp[0] });
-      }
+      if (grp.length > 1) blocks.push(clusterBlock(`cluster_h_${grp[0].id}`, commonTitlePrefix(grp) || cleanDisplayTitle(grp[0].name), null, grp));
+      else blocks.push(cardBlock(grp[0]));
     }
-    for (const sp of state.store.places.filter((p) => p.kind === 'spot')) {
-      blocks.push({ type: 'card', sortTime: sp.createdAt || 0, place: sp });
-    }
-    blocks.sort((a, b) => b.sortTime - a.sortTime);
-
-    let idx = 0;
-    const htmlParts = [];
-    for (const b of blocks) {
-      if (b.type === 'cluster') {
-        const res = renderClusterSection({ ...b, startIdx: idx });
-        idx = res.nextIdx;
-        htmlParts.push(res.html);
-      } else {
-        htmlParts.push(renderCard(b.place, idx++));
-      }
-    }
-    container.innerHTML = htmlParts.join('');
-    state.listAnimated = true;
-    return;
-  }
-
-  // 「具体房子」视图：同小区有 2 套以上房源时也归组对比，单套则标明所属小区
-  if (state.filterKind === 'house') {
-    const blocks = [];
+    for (const sp of state.store.places.filter((p) => p.kind === 'spot')) blocks.push(cardBlock(sp));
+  } else if (state.filterKind === 'house') {
+    // 「具体房子」视图：同小区 2 套以上也归组对比，单套标明所属小区
     for (const a of grouping.areas) {
       const children = grouping.areaToHouses.get(a.id) || [];
-      if (children.length >= 2) {
-        blocks.push({
-          type: 'cluster',
-          sortTime: Math.max(...children.map((h) => h.createdAt || 0)),
-          clusterId: `cluster_${a.id}`,
-          title: cleanDisplayTitle(a.name),
-          area: null,
-          houses: children
-        });
-      } else if (children.length === 1) {
-        blocks.push({ type: 'card', sortTime: children[0].createdAt || 0, place: children[0], parentArea: a });
-      }
+      if (children.length >= 2) blocks.push(clusterBlock(`cluster_${a.id}`, cleanDisplayTitle(a.name), a, children));
+      else if (children.length === 1) blocks.push(cardBlock(children[0], { parentArea: a }));
     }
     for (const grp of grouping.orphanClusters) {
-      if (grp.length >= 2) {
-        blocks.push({
-          type: 'cluster',
-          sortTime: Math.max(...grp.map((h) => h.createdAt || 0)),
-          clusterId: `cluster_h_${grp[0].id}`,
-          title: cleanDisplayTitle(grp[0].name),
-          area: null,
-          houses: grp
-        });
-      } else {
-        blocks.push({ type: 'card', sortTime: grp[0].createdAt || 0, place: grp[0] });
-      }
+      if (grp.length >= 2) blocks.push(clusterBlock(`cluster_h_${grp[0].id}`, commonTitlePrefix(grp) || cleanDisplayTitle(grp[0].name), null, grp));
+      else blocks.push(cardBlock(grp[0]));
     }
-    blocks.sort((a, b) => b.sortTime - a.sortTime);
-    let idx = 0;
-    container.innerHTML = blocks
-      .map((b) => {
-        if (b.type === 'cluster') {
-          const res = renderClusterSection({ ...b, startIdx: idx });
-          idx = res.nextIdx;
-          return res.html;
-        }
-        return renderCard(b.place, idx++, { parentArea: b.parentArea });
-      })
-      .join('');
-    state.listAnimated = true;
-    return;
+  } else {
+    // 「找房区域」或「重要地点」视图
+    for (const p of list) {
+      blocks.push(cardBlock(p, { houseCount: p.kind === 'area' ? (grouping.areaToHouses.get(p.id) || []).length : 0 }));
+    }
   }
 
-  // 「找房区域」或「重要地点」视图
-  list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  container.innerHTML = list
-    .map((p, i) => renderCard(p, i, { houseCount: p.kind === 'area' ? (grouping.areaToHouses.get(p.id) || []).length : 0 }))
-    .join('');
+  sortBlocks(blocks);
+  const active = blocks.filter((b) => b.status !== 'no');
+  const excluded = blocks.filter((b) => b.status === 'no');
+  let html = renderBlocks(active);
+  if (excluded.length) {
+    html += `<div class="excluded-fold ${state.showExcluded ? 'is-open' : ''}">
+      <button type="button" class="excluded-toggle" data-action="toggle-excluded">
+        ${icon(PLACE_STATUS.no.icon)}已排除 ${excluded.length} 个<span class="excluded-caret">${state.showExcluded ? '收起 ▴' : '展开 ▾'}</span>
+      </button>
+    </div>`;
+    if (state.showExcluded) html += renderBlocks(excluded);
+  }
+  container.innerHTML = html;
   state.listAnimated = true;
 }
 
+// 只同步「附近配套 / 路线」按钮的激活态，避免整表重绘导致缩略图闪烁
+function syncOverlayStates() {
+  document.querySelectorAll('.nearby-chip[data-nkey]').forEach((chip) => {
+    const active = state.activeNearbyKey === `${chip.dataset.id}_${chip.dataset.nkey}`;
+    chip.classList.toggle('active', active);
+    let cnt = chip.querySelector('.chip-count');
+    if (active && state.nearbyCount) {
+      if (!cnt) {
+        cnt = document.createElement('span');
+        cnt.className = 'chip-count';
+        chip.appendChild(cnt);
+      }
+      cnt.textContent = ` ${state.nearbyCount}`;
+    } else {
+      cnt?.remove();
+    }
+  });
+  document.querySelectorAll('.cm-seg[data-route]').forEach((seg) => seg.classList.toggle('is-active', state.activeRoute === seg.dataset.route));
+}
+
 function updateSelectionUI() {
-  document.querySelectorAll('.place-card').forEach((card) => {
+  document.querySelectorAll('.place-card, .house-row').forEach((card) => {
     card.classList.toggle('selected', !state.selectedClusterId && card.dataset.placeId === state.selectedId);
   });
   document.querySelectorAll('.area-cluster').forEach((sec) => {
     sec.classList.toggle('is-cluster-active', sec.dataset.clusterId === state.selectedClusterId);
   });
+  renderPeek();
 }
 
 function setHover(id) {
   if (state.hoverId === id) return;
   state.hoverId = id;
   mapEngine?.setHoverId(id);
-  document.querySelectorAll('.place-card').forEach((card) => card.classList.toggle('is-hover', card.dataset.placeId === id));
+  document.querySelectorAll('.place-card, .house-row').forEach((card) => card.classList.toggle('is-hover', card.dataset.placeId === id));
   document.querySelectorAll('.area-cluster').forEach((sec) => sec.classList.toggle('is-hover', sec.dataset.clusterId === id));
 }
 
-function selectCluster(clusterId, primary) {
+// 同一小区分组内的所有地点 id（用于判断临时图层是否属于当前选中对象）
+function groupMemberIds(id) {
+  const { placeToClusterId } = groupCommunityPlaces(state.store.places);
+  const cid = placeToClusterId.get(id) || (String(id).startsWith('cluster_') ? id : null);
+  if (!cid) return new Set([id]);
+  const ids = new Set([id]);
+  for (const [pid, c] of placeToClusterId) if (c === cid) ids.add(pid);
+  return ids;
+}
+
+// 切换到别的地点时，清掉上一个地点留在地图上的周边圈 / 路线
+function dropForeignOverlays(memberIds) {
+  const nearOwner = state.activeNearbyKey ? state.activeNearbyKey.slice(0, state.activeNearbyKey.lastIndexOf('_')) : null;
+  const routeOwner = state.activeRoute ? state.activeRoute.split(':')[0] : null;
+  if ((nearOwner && !memberIds.has(nearOwner)) || (routeOwner && !memberIds.has(routeOwner))) clearTemporaryMapLayers();
+}
+
+function clearSelection() {
+  if (!state.selectedId && !state.selectedClusterId) return;
+  state.selectedId = null;
+  state.selectedClusterId = null;
+  updateSelectionUI();
+  mapEngine?.setSelection(null, null);
+}
+
+function selectCluster(clusterId, primary, { from = 'list' } = {}) {
   if (!primary) return;
+  const members = groupMemberIds(primary.id);
+  members.add(clusterId);
+  dropForeignOverlays(members);
   state.selectedClusterId = clusterId;
   state.selectedId = primary.id;
   if (state.collapsedClusters.has(clusterId)) {
     state.collapsedClusters.delete(clusterId);
     renderPlaceList();
-  } else {
-    updateSelectionUI();
   }
+  updateSelectionUI();
   mapEngine?.setSelection(primary.id, clusterId);
 
-  if (mqMobile.matches) setSheet('half');
-  mapEngine?.panTo(primary.lng, primary.lat, 15.1);
+  // 手机：从地图点选时抽屉保持原档位（最低档会显示速览），从列表点选时收到最低档露出地图
+  if (mqMobile.matches) setSheet(from === 'map' ? (state.sheet === 'full' ? 'half' : state.sheet) : 'peek');
+  mapEngine?.reveal({ id: clusterId, lng: primary.lng, lat: primary.lat }, { allowZoom: from !== 'map' });
 
   const clusterEl = document.querySelector(`.area-cluster[data-cluster-id="${CSS.escape(clusterId)}"]`);
-  if (clusterEl) clusterEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  if (clusterEl && !mqMobile.matches) clusterEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
 function selectPlace(id, { pan = true, from = 'list' } = {}) {
   const p = findPlace(id);
   if (!p) return;
   const changed = state.selectedId !== id || state.selectedClusterId !== null;
+  if (changed) dropForeignOverlays(groupMemberIds(id));
   state.selectedId = id;
   state.selectedClusterId = null;
-  if (changed && state.activeNearbyKey && !state.activeNearbyKey.startsWith(id)) state.activeNearbyKey = null;
 
   if (from === 'map') {
     const { placeToClusterId } = groupCommunityPlaces(state.store.places);
@@ -1042,11 +1489,11 @@ function selectPlace(id, { pan = true, from = 'list' } = {}) {
   updateSelectionUI();
   mapEngine?.setSelection(id, null);
 
-  if (mqMobile.matches) setSheet(from === 'map' ? 'half' : 'peek');
-  if (pan) mapEngine?.panTo(p.lng, p.lat, 15);
+  if (mqMobile.matches && from !== 'row') setSheet(from === 'map' ? (state.sheet === 'full' ? 'half' : state.sheet) : 'peek');
+  if (pan) mapEngine?.reveal({ id, lng: p.lng, lat: p.lat }, { allowZoom: from !== 'map' });
 
-  const card = document.querySelector(`.place-card[data-place-id="${CSS.escape(id)}"]`);
-  if (card && from === 'map') card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  const card = document.querySelector(`[data-place-id="${CSS.escape(id)}"]`);
+  if (card && from === 'map' && !mqMobile.matches) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
 // ==================== 飞书文档 ====================
@@ -1153,6 +1600,7 @@ function acquireMyLocation({ pan = false, highAccuracy = false, showError = fals
       state.myLocation = loc;
       $('btnLocateMe')?.classList.add('is-active');
       renderPlaceList();
+      renderPeek();
       if (showError && !inShenzhen(loc.lng, loc.lat)) {
         showToast('已获取定位，但你当前不在深圳，搜索按当前地图中心排序');
       }
@@ -1462,27 +1910,32 @@ async function handleShowNearby(placeId, nearbyKey) {
     return;
   }
 
+  // 选中该地点（若属于小区分组则保持整组选中）
+  const { placeToClusterId } = groupCommunityPlaces(state.store.places);
+  const inClusterBox = document.querySelector(`.area-cluster .nearby-chip[data-id="${CSS.escape(placeId)}"]`);
+  const cid = inClusterBox ? placeToClusterId.get(placeId) || null : null;
   state.selectedId = placeId;
+  state.selectedClusterId = cid;
   state.activeNearbyKey = token;
   state.nearbyCount = 0;
-  mapEngine?.setSelectedId(placeId);
-  renderPlaceList();
+  mapEngine?.clearNearbyPois();
+  mapEngine?.setSelection(placeId, cid);
+  updateSelectionUI();
+  syncOverlayStates();
 
   try {
     const pois = await searchAroundRealPois({ lng: place.lng, lat: place.lat, keywords: meta.kw, types: meta.types, radius: 800 });
     if (state.activeNearbyKey !== token) return; // 已切换到别的配套，丢弃旧结果
     state.nearbyCount = pois.length;
     mapEngine?.showNearbyPois({ centerLng: place.lng, centerLat: place.lat, radius: 800, iconId: meta.icon, color: meta.color, pois });
-    renderPlaceList();
+    syncOverlayStates();
     const tip = state.readonly || !pois.length ? '' : '，点图标可收藏';
-    showOverlayBanner(
-      pois.length ? `「${place.name}」800m 内有 ${pois.length} 个${meta.label}${tip}` : `「${place.name}」800m 内没找到${meta.label}`,
-      meta.icon
-    );
+    const nm = cleanDisplayTitle(place.name);
+    showOverlayBanner(pois.length ? `「${nm}」800m 内有 ${pois.length} 个${meta.label}${tip}` : `「${nm}」800m 内没找到${meta.label}`, meta.icon);
   } catch (err) {
     if (state.activeNearbyKey !== token) return;
     state.activeNearbyKey = null;
-    renderPlaceList();
+    syncOverlayStates();
     showToast(err.message, { type: 'error' });
   }
 }
@@ -1537,8 +1990,6 @@ function showOverlayBanner(text, iconId = 'i-info') {
 }
 
 function clearTemporaryMapLayers() {
-  const hadNearby = Boolean(state.activeNearbyKey);
-  const hadRoute = Boolean(state.activeRoute);
   state.activeNearbyKey = null;
   state.activeRoute = null;
   mapEngine?.clearCommuteRoute();
@@ -1547,7 +1998,7 @@ function clearTemporaryMapLayers() {
   mapEngine?.clearSearchState();
   $('activeOverlayBar').classList.add('hidden');
   $('metroStationPopup').classList.add('hidden');
-  if (hadNearby || hadRoute) renderPlaceList();
+  syncOverlayStates();
 }
 
 function handleMapPicked(picked) {
@@ -1611,6 +2062,7 @@ function closeModal(id) {
 
 // ==================== 手机底部抽屉 ====================
 let safeAreaProbe = null;
+let lastSheetDragAt = 0;
 function sheetPeekPx() {
   if (!safeAreaProbe) {
     safeAreaProbe = document.createElement('div');
@@ -1633,6 +2085,8 @@ function setSheet(name) {
   wrapper.style.setProperty('--sheet-y', `${y}px`);
   document.documentElement.style.setProperty('--sheet-visible', `${Math.round(wrapper.offsetHeight - y)}px`);
   document.body.classList.toggle('sheet-full', name === 'full');
+  // 最低档只露出「速览 / 筛选排序」，品牌栏与公司栏在半屏、全屏时才出现
+  document.body.classList.toggle('sheet-at-peek', name === 'peek');
   applySheetPadding();
 }
 
@@ -1648,7 +2102,7 @@ function applySheetPadding() {
 
 function setupMobileSheet() {
   const wrapper = $('sidebarWrapper');
-  const handles = [$('sheetHandle'), document.querySelector('.sidebar-header'), document.querySelector('.company-bar')];
+  const handles = [$('sheetHandle'), $('sheetPeek'), document.querySelector('.sidebar-header'), document.querySelector('.company-bar'), document.querySelector('.list-header')];
   let drag = null;
 
   const onDown = (e) => {
@@ -1694,6 +2148,7 @@ function setupMobileSheet() {
       target = order.reduce((best, k) => (Math.abs(pos[k] - current) < Math.abs(pos[best] - current) ? k : best), 'peek');
     }
     drag = null;
+    lastSheetDragAt = performance.now();
     setSheet(target);
   };
 
@@ -1715,6 +2170,77 @@ function setupMobileSheet() {
     }
     mapEngine?.resize();
   };
+  // 列表已滚到顶时继续下拉 = 收起抽屉（iOS 常见手势，单手不用够把手）
+  const list = $('placeListContainer');
+  let pull = null;
+  list.addEventListener(
+    'touchstart',
+    (e) => {
+      if (!mqMobile.matches || state.sheet === 'peek' || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      pull = { x0: t.clientX, y0: t.clientY, startTop: list.scrollTop, active: false, dy: 0, base: sheetPositions()[state.sheet] };
+    },
+    { passive: true }
+  );
+  list.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!pull) return;
+      const t = e.touches[0];
+      const dy = t.clientY - pull.y0;
+      const dx = t.clientX - pull.x0;
+      if (!pull.active) {
+        if (pull.startTop <= 0 && list.scrollTop <= 0 && dy > 6 && Math.abs(dy) > Math.abs(dx)) {
+          pull.active = true;
+          wrapper.classList.add('is-dragging');
+        } else if (Math.abs(dy) > 6 || Math.abs(dx) > 6) {
+          pull = null;
+          return;
+        }
+      }
+      if (pull.active) {
+        e.preventDefault();
+        pull.dy = dy;
+        wrapper.style.setProperty('--sheet-y', `${pull.base + Math.max(0, dy)}px`);
+      }
+    },
+    { passive: false }
+  );
+  const endPull = () => {
+    if (!pull) return;
+    if (pull.active) {
+      wrapper.classList.remove('is-dragging');
+      lastSheetDragAt = performance.now();
+      const order = ['full', 'half', 'peek'];
+      const idx = order.indexOf(state.sheet);
+      setSheet(pull.dy > 70 ? order[Math.min(2, idx + 1)] : state.sheet);
+    }
+    pull = null;
+  };
+  list.addEventListener('touchend', endPull);
+  list.addEventListener('touchcancel', endPull);
+
+  // 速览卡：点卡片展开到半屏；点缩略图直接看实拍；✕ 取消选中
+  $('sheetPeek').addEventListener('click', (e) => {
+    if (e.target.closest('a')) return;
+    if (performance.now() - lastSheetDragAt < 350) return;
+    const act = e.target.closest('[data-action]')?.dataset.action;
+    if (act === 'peek-close') {
+      clearSelection();
+    } else if (act === 'peek-img') {
+      const el = $('sheetPeek');
+      const list2 = el._images || [];
+      openLightbox(
+        list2.map((x) => x.f),
+        Number(e.target.closest('[data-idx]').dataset.idx) || 0,
+        el._title || '',
+        list2.map((x) => x.title)
+      );
+    } else if (act === 'peek-expand') {
+      setSheet(state.sheet === 'peek' ? 'half' : state.sheet);
+    }
+  });
+
   mqMobile.addEventListener?.('change', onMq);
   window.addEventListener('resize', () => mqMobile.matches && setSheet(state.sheet));
   onMq();
@@ -1753,13 +2279,6 @@ function bindEvents() {
     setTimeout(() => mapEngine?.resize(), 300);
   });
 
-  $('sidebarPresetGroup').addEventListener('click', (e) => {
-    const btn = e.target.closest('.split-preset-btn');
-    if (!btn) return;
-    wrapper.classList.remove('collapsed');
-    applySidebarWidth(btn.dataset.width, true);
-  });
-
   let widthBeforeDrag = '';
   makeResizer($('sidebarResizer'), {
     onMove: (e) => {
@@ -1767,7 +2286,6 @@ function bindEvents() {
       wrapper.classList.add('is-dragging');
       const nextPx = Math.min(Math.round(window.innerWidth * 0.72), Math.max(380, e.clientX));
       wrapper.style.setProperty('--sidebar-width', `${nextPx}px`);
-      document.querySelectorAll('#sidebarPresetGroup .split-preset-btn').forEach((b) => b.classList.remove('active'));
     },
     onEnd: () => {
       wrapper.classList.remove('is-dragging');
@@ -1896,14 +2414,32 @@ function bindEvents() {
       if (e.key !== 'Escape' && e.key !== 'Esc') return;
       if (document.querySelector('dialog[open]')) return;
       clearTimeout(searchDebounceTimer);
+      // 逐层关闭：下拉 / 点选 / 站点卡 → 路线与周边图层 → 取消选中
+      let consumed = false;
       if (!dropdown.classList.contains('hidden')) {
         searchAbort?.abort();
         searchSeq += 1; // 丢弃还在路上的结果，避免关闭后又弹出
         dropdown.classList.add('hidden');
+        consumed = true;
       }
-      if (document.activeElement === searchInput) searchInput.blur();
-      cancelPick();
-      $('metroStationPopup').classList.add('hidden');
+      if (document.activeElement === searchInput) {
+        searchInput.blur();
+        consumed = true;
+      }
+      if (!$('pickModeBanner').classList.contains('hidden')) {
+        cancelPick();
+        consumed = true;
+      }
+      if (!$('metroStationPopup').classList.contains('hidden')) {
+        $('metroStationPopup').classList.add('hidden');
+        consumed = true;
+      }
+      if (consumed) return;
+      if (!$('activeOverlayBar').classList.contains('hidden') || state.activeRoute || state.activeNearbyKey) {
+        clearTemporaryMapLayers();
+        return;
+      }
+      clearSelection();
     },
     true
   );
@@ -2209,7 +2745,7 @@ function bindEvents() {
     } else {
       target = { id: uid('place'), ...item, createdAt: Date.now() };
       // 同小区新增具体房源时直接复用父小区的地块与通勤，零等待零重复请求
-      if (parentArea && parentArea.lng === lng && parentArea.lat === lat) {
+      if (parentArea && distanceMeters(parentArea.lng, parentArea.lat, lng, lat) <= 85) {
         if (parentArea.boundary) {
           target.boundary = parentArea.boundary;
           needBoundary = false;
@@ -2303,6 +2839,24 @@ function bindEvents() {
         if (primary) selectCluster(cid, primary);
         return;
       }
+      if (action === 'toggle-excluded') {
+        state.showExcluded = !state.showExcluded;
+        lsSet(LS_KEYS.showExcluded, state.showExcluded ? '1' : '0');
+        renderPlaceList();
+        return;
+      }
+      if (action === 'cluster-gallery') {
+        const grp = clusterMembers(actionEl.dataset.clusterId);
+        if (!grp) return;
+        const list = clusterImages(grp.area, grp.houses);
+        openLightbox(
+          list.map((x) => x.f),
+          0,
+          grp.title,
+          list.map((x) => x.title)
+        );
+        return;
+      }
 
       const id = actionEl.dataset.id;
       const place = findPlace(id);
@@ -2320,15 +2874,41 @@ function bindEvents() {
         return;
       }
 
+      if (action === 'toggle-row') {
+        if (state.openRows.has(id)) state.openRows.delete(id);
+        else state.openRows.add(id);
+        renderPlaceList();
+        selectPlace(id, { pan: true, from: 'row' });
+        return;
+      }
+
+      if (action === 'cycle-status') {
+        if (state.readonly) return;
+        const cur = placeStatus(place);
+        const next = STATUS_CYCLE[(STATUS_CYCLE.indexOf(cur) + 1) % STATUS_CYCLE.length];
+        if (next) place.status = next;
+        else delete place.status;
+        renderPlaceList();
+        refreshMap();
+        renderPeek();
+        persistStore();
+        if (next === 'no') showToast(`已排除「${cleanDisplayTitle(place.name)}」，地图上已变灰`);
+        return;
+      }
+
       if (action === 'draw-bike' || action === 'draw-transit') {
         const mode = action === 'draw-bike' ? 'cycling' : 'transit';
         const ok = mapEngine?.drawCommuteRoute(place.commute, mode, { startColor: kindColor });
         if (!ok) return showToast('暂无这条路线的数据');
+        mapEngine?.clearNearbyPois();
+        state.activeNearbyKey = null;
         state.activeRoute = `${id}:${mode}`;
+        const boxCid = actionEl.closest('.area-cluster')?.dataset.clusterId || null;
         state.selectedId = id;
-        state.selectedClusterId = null;
-        mapEngine?.setSelection(id, null);
-        renderPlaceList();
+        state.selectedClusterId = boxCid;
+        mapEngine?.setSelection(id, boxCid);
+        updateSelectionUI();
+        syncOverlayStates();
         if (mqMobile.matches) setSheet('peek');
         if (mode === 'cycling') {
           const c = place.commute.cycling;
@@ -2378,11 +2958,12 @@ function bindEvents() {
 
   listEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && e.target.matches('.place-card')) selectPlace(e.target.dataset.placeId);
+    if (e.key === 'Enter' && e.target.matches('.house-row')) e.target.querySelector('.hr-main')?.click();
   });
 
   // 卡片 & 小区分组 ↔ 地图 hover 双向联动
   listEl.addEventListener('mouseover', (e) => {
-    const card = e.target.closest('.place-card');
+    const card = e.target.closest('.place-card, .house-row');
     if (card) {
       setHover(card.dataset.placeId);
       return;
@@ -2399,10 +2980,32 @@ function bindEvents() {
     const style = btn.dataset.style;
     document.querySelectorAll('#baseStyleGroup .seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
     mapEngine?.setBaseStyle(style);
-    if (!state.readonly) {
+    // 「标准 / 卫星」仅本次有效，不保存（与按钮提示「临时核对」一致）
+    if (!state.readonly && PERSIST_STYLES.includes(style) && state.store.settings.baseStyle !== style) {
       state.store.settings.baseStyle = style;
       persistStore();
     }
+    $('mapTopControls')?.classList.remove('styles-open');
+  });
+
+  $('btnStyleToggle')?.addEventListener('click', () => $('mapTopControls').classList.toggle('styles-open'));
+
+  $('sortRow').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-sort]');
+    if (!btn) return;
+    const key = btn.dataset.sort;
+    if (key === 'commute' && effectiveSortKey() === 'commute') {
+      // 再点一次：在 🛵 / 🚲 / 🚇 之间切换口径，地图标签同步
+      state.commuteMode = COMMUTE_MODE_ORDER[(COMMUTE_MODE_ORDER.indexOf(state.commuteMode) + 1) % COMMUTE_MODE_ORDER.length];
+      lsSet(LS_KEYS.mode, state.commuteMode);
+      showToast(`通勤口径：${COMMUTE_MODES[state.commuteMode].label}（地图标签同步切换）`);
+      refreshMap();
+      renderPeek();
+    }
+    state.sortKey = key;
+    lsSet(LS_KEYS.sort, key);
+    renderPlaceList();
+    $('placeListContainer').scrollTop = 0;
   });
 
   $('chkToggleMetro').addEventListener('change', (e) => {
