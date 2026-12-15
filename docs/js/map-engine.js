@@ -101,23 +101,88 @@ export function getHouseSourceMeta(item = {}) {
   return k ? HOUSE_SOURCES[k] || null : null;
 }
 
+// ==================== 房源结构化参数（纯文字直观标签：户型 / 面积 / 楼层电梯 / 朝向 / 水电 / 租期 / 看房实况） ====================
+export const HOUSE_LAYOUT_PRESETS = ['单间', '一房一厅', '两房一厅', '三房', 'Loft', '合租主卧', '合租次卧'];
+
+export const HOUSE_ELEVATORS = {
+  lift: { key: 'lift', label: '电梯', tone: 'core' },
+  walkup: { key: 'walkup', label: '步梯', tone: 'warn' }
+};
+export const HOUSE_ELEVATOR_LIST = Object.values(HOUSE_ELEVATORS);
+
+export const HOUSE_ORIENTATIONS = [
+  { key: '朝南', label: '朝南', tone: 'good' },
+  { key: '东南', label: '东南', tone: 'good' },
+  { key: '南北通透', label: '南北通透', short: '南北通透', tone: 'good' },
+  { key: '朝东', label: '朝东', tone: 'core' },
+  { key: '西南', label: '西南', tone: 'core' },
+  { key: '东北', label: '东北', tone: 'core' },
+  { key: '朝北', label: '朝北', tone: 'core' },
+  { key: '西北', label: '西北', tone: 'warn' },
+  { key: '西晒', label: '朝西/西晒', short: '西晒', tone: 'warn' }
+];
+export const HOUSE_ORIENTATION_MAP = Object.fromEntries(HOUSE_ORIENTATIONS.map((o) => [o.key, o]));
+
+export const HOUSE_UTILITIES = {
+  civil: { key: 'civil', label: '民水民电', short: '民水民电', tone: 'good' },
+  commercial: { key: 'commercial', label: '商水商电', short: '商水商电', tone: 'warn' },
+  village: { key: 'village', label: '村水电(按度)', short: '村水电', tone: 'warn' }
+};
+export const HOUSE_UTILITY_LIST = Object.values(HOUSE_UTILITIES);
+
+export const HOUSE_TAGS = {
+  balcony: { key: 'balcony', label: '大阳台', short: '大阳台', tone: 'good' },
+  bright_bath: { key: 'bright_bath', label: '独厨明卫', short: '独厨明卫', tone: 'good' },
+  gas: { key: 'gas', label: '通燃气', short: '通燃气', tone: 'good' },
+  quiet: { key: 'quiet', label: '安静不临街', short: '安静不临街', tone: 'good' },
+  ebike_charge: { key: 'ebike_charge', label: '好停电驴/充电', short: '好停电驴', tone: 'good' },
+  pet: { key: 'pet', label: '可养宠', short: '可养宠', tone: 'core' },
+  handshake: { key: 'handshake', label: '握手楼/挡光', short: '握手楼挡光', tone: 'warn' },
+  noisy: { key: 'noisy', label: '临路/工地吵', short: '临路偏吵', tone: 'warn' }
+};
+export const HOUSE_TAG_LIST = Object.values(HOUSE_TAGS);
+
+export function formatRoomAreaText(raw = '') {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/(?:㎡|m²|平)/i.test(s)) return s.replace(/m²|平米|平方米|平$/i, '㎡');
+  return /^\d+(?:\.\d+)?$/.test(s) ? `${s}㎡` : s;
+}
+
+export function normalizeHouseSpecs(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = {};
+  const layout = String(raw.layout || '').trim().slice(0, 18);
+  const roomArea = formatRoomAreaText(String(raw.roomArea || '').trim().slice(0, 14));
+  const floor = String(raw.floor || '').trim().slice(0, 18);
+  const elevator = HOUSE_ELEVATORS[raw.elevator] ? raw.elevator : '';
+  const orientation = String(raw.orientation || '').trim().slice(0, 14);
+  const utilities = HOUSE_UTILITIES[raw.utilities] ? raw.utilities : '';
+  const lease = String(raw.lease || '').trim().slice(0, 28);
+  const tags = Array.isArray(raw.tags) ? [...new Set(raw.tags.filter((k) => Boolean(HOUSE_TAGS[k])))] : [];
+
+  if (layout) out.layout = layout;
+  if (roomArea) out.roomArea = roomArea;
+  if (floor) out.floor = floor;
+  if (elevator) out.elevator = elevator;
+  if (orientation) out.orientation = orientation;
+  if (utilities) out.utilities = utilities;
+  if (lease) out.lease = lease;
+  if (tags.length) out.tags = tags;
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 const COMPANY_COLOR = '#16161D';
 const MUTED_COLOR = '#64748B';
 const ACCENT = '#2F6BFF';
+const EBIKE_ROUTE_COLOR = '#0EA5E9';
 const BIKE_ROUTE_COLOR = '#12B886';
 const WALK_ROUTE_COLOR = '#8E8F98';
 
-export const EBIKE_SPEED_KMH = 21;
-export function ebikeMinutes(distanceMeters) {
-  const d = Number(distanceMeters);
-  if (!Number.isFinite(d) || d <= 0) return null;
-  return Math.max(2, Math.round(d / ((EBIKE_SPEED_KMH * 1000) / 60)));
-}
-
-// ==================== 通勤口径（地图标签 / 排序 / 列表共用同一口径，避免混比） ====================
+// ==================== 通勤口径（全部取自高德官方路线规划接口，地图标签 / 排序 / 列表共用同一口径） ====================
 export const COMMUTE_MODES = {
-  ebike: { key: 'ebike', label: '小电驴', icon: 'i-scooter', tiers: [12, 18] },
-  bike: { key: 'bike', label: '自行车', icon: 'i-bike', tiers: [18, 28] },
+  ebike: { key: 'ebike', label: '电动车', icon: 'i-scooter', tiers: [18, 28] },
+  bike: { key: 'bike', label: '单车', icon: 'i-bike', tiers: [24, 36] },
   transit: { key: 'transit', label: '地铁/公交', icon: 'i-metro', tiers: [35, 50] }
 };
 export const COMMUTE_MODE_ORDER = ['ebike', 'bike', 'transit'];
@@ -125,7 +190,7 @@ export const COMMUTE_MODE_ORDER = ['ebike', 'bike', 'transit'];
 export function commuteMinutes(commute, mode = 'ebike') {
   if (!commute) return null;
   let v = null;
-  if (mode === 'ebike') v = ebikeMinutes(commute.cycling?.distanceMeters);
+  if (mode === 'ebike') v = commute.ebike?.durationMin;
   else if (mode === 'bike') v = commute.cycling?.durationMin;
   else v = commute.transit?.durationMin;
   return Number.isFinite(v) ? v : null;
@@ -791,6 +856,8 @@ export class RentMapEngine {
     this.previewMarker = null;
 
     this.pickMode = null;
+    this.is3D = false;
+    this.currentStyle = 'minimal_building';
     this.selectedId = null;
     this.selectedClusterId = null;
     this.hoverId = null;
@@ -821,14 +888,22 @@ export class RentMapEngine {
 
     this.defaultCenter = defaultCenter;
     this.defaultZoom = defaultZoom;
+    this.currentStyle = baseStyle;
 
     await this.loadAMapScript(jsKey, securityJsCode);
     this.AMap = window.AMap;
 
-    // 直接以目标底图样式创建地图，避免创建后再切换样式导致首屏瓦片空白
+    // 启用高德 3D WebGL 引擎并开放地图原生 3D 手势（按住鼠标右键 / Ctrl 拖动或手机双指上下推拉可直接在地图上切换 2D/3D 俯仰与旋转）
     const initial = this.vectorStyleOptions(baseStyle);
+    this.viewAnimUntil = 0;
+    this.viewGuardTimer = null;
     this.map = new this.AMap.Map(this.containerId, {
-      viewMode: '2D',
+      viewMode: '3D',
+      pitch: 0,
+      rotation: 0,
+      pitchEnable: true,
+      rotateEnable: true,
+      buildingAnimation: true,
       zoom: defaultZoom,
       center: defaultCenter,
       mapStyle: initial.mapStyle,
@@ -848,6 +923,15 @@ export class RentMapEngine {
     });
     this.map.on('moveend', () => this.scheduleLabelLayout());
     this.map.on('resize', () => this.scheduleLabelLayout());
+    this.map.on('rotatechange', () => this.emitView3DState());
+    this.map.on('pitchchange', () => {
+      this.emitView3DState();
+      this.scheduleLabelLayout();
+    });
+    this.map.on('rotateend', () => {
+      this.emitView3DState();
+      this.scheduleLabelLayout();
+    });
     this.map.on('click', (e) => this.handleMapClick(e));
     // 首帧瓦片偶发不绘制：地图就绪后轻推一次视口强制重绘
     this.map.on('complete', () => {
@@ -906,13 +990,17 @@ export class RentMapEngine {
   }
 
   vectorStyleOptions(style) {
-    if (style === 'minimal') return { mapStyle: 'amap://styles/whitesmoke', features: ['bg', 'road'] };
+    if (style === 'minimal') {
+      // 3D 模式下即使选了「极简」也自动保留 building，确保立体楼宇可见
+      return { mapStyle: 'amap://styles/whitesmoke', features: this.is3D ? ['bg', 'road', 'building'] : ['bg', 'road'] };
+    }
     if (style === 'standard') return { mapStyle: 'amap://styles/normal', features: ['bg', 'road', 'building', 'point'] };
     if (style === 'satellite') return { mapStyle: 'amap://styles/normal', features: ['bg', 'road'] };
     return { mapStyle: 'amap://styles/light', features: ['bg', 'road', 'building'] };
   }
 
   setBaseStyle(style) {
+    this.currentStyle = style;
     if (!this.ready) return;
     if (this.satelliteLayer) {
       this.map.remove(this.satelliteLayer);
@@ -1183,6 +1271,9 @@ export class RentMapEngine {
       b?.paths?.length,
       b?.confidence,
       b?.source,
+      entry.commute?.commuteVer,
+      entry.commute?.ebike?.distanceMeters,
+      entry.commute?.ebike?.durationMin,
       entry.commute?.cycling?.distanceMeters,
       entry.commute?.cycling?.durationMin,
       entry.commute?.transit?.durationMin,
@@ -1597,14 +1688,16 @@ export class RentMapEngine {
     if (id && this.canHover) this.previewTimer = setTimeout(() => this.showRoutePreview(id), 160);
   }
 
-  // 悬停 160ms 后用已缓存的骑行路径画一条极淡的预览线（零接口请求）
+  // 悬停 160ms 后用已缓存的高德真实路线画一条极淡的预览线（零接口请求）
   showRoutePreview(id) {
     if (!this.ready || this.commuteOverlays.length || this.hoverId !== id) return;
-    const path = this.findLayer(id)?.commute?.cycling?.path;
+    const cm = this.findLayer(id)?.commute;
+    const preferBike = this.commuteMode === 'bike';
+    const path = preferBike ? cm?.cycling?.path || cm?.ebike?.path : cm?.ebike?.path || cm?.cycling?.path;
     if (!Array.isArray(path) || path.length < 2) return;
     this.previewOverlay = new this.AMap.Polyline({
       path,
-      strokeColor: BIKE_ROUTE_COLOR,
+      strokeColor: preferBike ? BIKE_ROUTE_COLOR : EBIKE_ROUTE_COLOR,
       strokeWeight: 3.5,
       strokeOpacity: 0.42,
       strokeStyle: 'dashed',
@@ -2074,7 +2167,7 @@ export class RentMapEngine {
     return new this.AMap.Marker({ position: pos, content: el, anchor: 'center', zIndex: 140 });
   }
 
-  drawCommuteRoute(commuteData, mode = 'cycling', { startColor = '#6E56F8' } = {}) {
+  drawCommuteRoute(commuteData, mode = 'ebike', { startColor = '#6E56F8' } = {}) {
     this.clearCommuteRoute();
     this.clearRoutePreview();
     if (!this.ready || !commuteData) return false;
@@ -2082,14 +2175,16 @@ export class RentMapEngine {
     let start = null;
     let end = null;
 
-    if (mode === 'cycling') {
-      const path = commuteData.cycling?.path;
+    if (mode === 'ebike' || mode === 'cycling') {
+      const isEbike = mode === 'ebike';
+      const path = isEbike ? commuteData.ebike?.path : commuteData.cycling?.path;
       if (!Array.isArray(path) || path.length < 2) return false;
+      const lineColor = isEbike ? EBIKE_ROUTE_COLOR : BIKE_ROUTE_COLOR;
       add(new this.AMap.Polyline({ path, strokeColor: '#ffffff', strokeWeight: 9, strokeOpacity: 0.95, lineJoin: 'round', lineCap: 'round', zIndex: 88 }));
       add(
         new this.AMap.Polyline({
           path,
-          strokeColor: BIKE_ROUTE_COLOR,
+          strokeColor: lineColor,
           strokeWeight: 5,
           strokeOpacity: 0.95,
           showDir: true,
@@ -2266,16 +2361,108 @@ export class RentMapEngine {
     return [base, base + (this.viewPadding.bottom || 0), base, base];
   }
 
+  emitView3DState() {
+    if (!this.map) return;
+    const pitch = Number(this.map.getPitch?.() || 0);
+    const rotation = Number(this.map.getRotation?.() || 0);
+    // 用户直接在地图上右键/Ctrl/双指推拉俯仰角时，自动同步 2D/3D 开关与楼栋白模显示
+    if (performance.now() >= (this.viewAnimUntil || 0)) {
+      const manual3D = pitch > 8;
+      if (manual3D !== this.is3D) {
+        this.is3D = manual3D;
+        if (this.currentStyle === 'minimal') {
+          this.map.setFeatures(manual3D ? ['bg', 'road', 'building'] : ['bg', 'road']);
+        }
+      }
+    }
+    this.callbacks.onView3DChange?.({
+      is3D: this.is3D,
+      rotation,
+      pitch
+    });
+  }
+
+  // 一键在「2D 正北平面」与「3D 倾斜立体楼栋（52° 俯仰）」之间平滑切换
+  set3DMode(enable, focusCoord = null) {
+    if (!this.ready) return false;
+    const next = Boolean(enable);
+    this.is3D = next;
+    clearTimeout(this.viewGuardTimer);
+    this.viewAnimUntil = performance.now() + 480;
+
+    if (next) {
+      if (this.currentStyle === 'minimal') {
+        this.map.setFeatures(['bg', 'road', 'building']);
+      }
+      const curCenter = this.map.getCenter();
+      const hasFocus = Array.isArray(focusCoord) && Number.isFinite(focusCoord[0]) && Number.isFinite(focusCoord[1]);
+      const targetCenter = hasFocus ? focusCoord : [curCenter.getLng(), curCenter.getLat()];
+      const curZoom = this.map.getZoom();
+      if (curZoom < 16.8 || hasFocus) {
+        this.panTo(targetCenter[0], targetCenter[1], Math.max(curZoom, 17));
+      }
+      this.map.setPitch(52, false, 400);
+      this.viewGuardTimer = setTimeout(() => {
+        if (!this.map || !this.is3D) return;
+        if (Number(this.map.getPitch?.() || 0) < 35) {
+          this.map.setPitch(52, false, 240);
+        }
+        this.emitView3DState();
+        this.scheduleLabelLayout();
+      }, 430);
+    } else {
+      this.map.setPitch(0, false, 320);
+      this.map.setRotation(0, false, 320);
+      if (this.currentStyle === 'minimal') {
+        this.map.setFeatures(['bg', 'road']);
+      }
+      this.viewGuardTimer = setTimeout(() => {
+        if (!this.map || this.is3D) return;
+        if (Math.abs(Number(this.map.getPitch?.() || 0)) > 0.5) this.map.setPitch(0, true);
+        if (Math.abs(Number(this.map.getRotation?.() || 0)) > 0.5) this.map.setRotation(0, true);
+        this.emitView3DState();
+        this.scheduleLabelLayout();
+      }, 360);
+    }
+    this.emitView3DState();
+    this.scheduleLabelLayout();
+    return this.is3D;
+  }
+
+  toggle3DMode(focusCoord = null) {
+    return this.set3DMode(!this.is3D, focusCoord);
+  }
+
+  rotateBy(deltaDeg = 45) {
+    if (!this.ready) return;
+    const cur = Number(this.map.getRotation?.() || 0);
+    this.map.setRotation((cur + deltaDeg) % 360, false, 280);
+    this.emitView3DState();
+    this.scheduleLabelLayout();
+  }
+
+  resetNorth() {
+    if (!this.ready) return;
+    this.map.setRotation(0, false, 300);
+    this.emitView3DState();
+    this.scheduleLabelLayout();
+  }
+
   panTo(lng, lat, zoom = 14.8) {
     if (!this.ready) return;
     const bottom = this.viewPadding.bottom || 0;
+    let cLng = lng;
     let cLat = lat;
     if (bottom) {
-      // 手机底部抽屉遮挡时：按目标缩放级算好偏移后的中心，一次动画到位
-      const groundRes = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom);
-      cLat = lat - ((bottom / 2) * groundRes) / 110574;
+      // 手机底部抽屉遮挡时：沿当前屏幕朝向算偏移后的中心，兼容 3D 旋转态
+      const cosLat = Math.cos((lat * Math.PI) / 180);
+      const groundRes = (156543.03392 * cosLat) / Math.pow(2, zoom);
+      const metersDown = (bottom / 2) * groundRes;
+      const rotRad = ((Number(this.map.getRotation?.() || 0) * Math.PI) / 180);
+      cLng = lng - (metersDown * Math.sin(rotRad)) / (111320 * cosLat);
+      cLat = lat - (metersDown * Math.cos(rotRad)) / 110574;
     }
-    this.map.setZoomAndCenter(zoom, [lng, cLat]);
+    this.map.setZoomAndCenter(zoom, [cLng, cLat]);
   }
 
   // 只在目标不可见（或被抽屉遮住）时平移；永不缩小；allowZoom 时仅在很远的缩放级放大到 15
@@ -2305,6 +2492,7 @@ export class RentMapEngine {
 
   resetDefaultView() {
     if (!this.ready) return;
+    if (this.is3D) this.set3DMode(false);
     this.map.setZoomAndCenter(this.defaultZoom || 12.5, this.defaultCenter || [113.888, 22.57]);
   }
 

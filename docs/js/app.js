@@ -20,15 +20,24 @@ import {
   HOUSE_SOURCE_LIST,
   inferHouseSource,
   getHouseSourceMeta,
+  HOUSE_LAYOUT_PRESETS,
+  HOUSE_ELEVATORS,
+  HOUSE_ELEVATOR_LIST,
+  HOUSE_ORIENTATIONS,
+  HOUSE_ORIENTATION_MAP,
+  HOUSE_UTILITIES,
+  HOUSE_UTILITY_LIST,
+  HOUSE_TAGS,
+  HOUSE_TAG_LIST,
+  formatRoomAreaText,
+  normalizeHouseSpecs,
   groupCommunityPlaces,
   cleanDisplayTitle,
-  ebikeMinutes,
   escapeHtml,
   icon,
   safeColor,
   boundaryConfidence,
   distanceMeters,
-  EBIKE_SPEED_KMH,
   COMMUTE_MODES,
   COMMUTE_MODE_ORDER,
   commuteMinutes,
@@ -106,6 +115,7 @@ const state = {
   sourceTouched: false,
   modalSource: '',
   modalStatus: '',
+  modalSpecs: { elevator: '', orientation: '', utilities: '', tags: [] },
   modalCandidates: [],
   smartPresetSource: '',
   statusMenuTargetId: '',
@@ -567,6 +577,7 @@ async function initMap() {
       onSelectCluster: ({ clusterId, primary }) => selectCluster(clusterId, primary, { from: 'map' }),
       onHoverPlace: (id) => setHover(id),
       onMapBlankClick: () => clearSelection(),
+      onView3DChange: (v) => sync3DControls(v),
       onMetroStationClick: (station) => showMetroStationCard(station),
       onSearchPinClick: (poi, idx) => {
         mapEngine?.focusSearchPoi(poi, idx);
@@ -604,6 +615,43 @@ const PERSIST_STYLES = ['minimal', 'minimal_building'];
 function initialBaseStyle() {
   const s = state.store.settings.baseStyle;
   return PERSIST_STYLES.includes(s) ? s : 'minimal_building';
+}
+
+function sync3DControls({ is3D = false, rotation = 0 } = {}) {
+  const btn = $('btnToggle3D');
+  const txt = $('btnToggle3DText');
+  const rotBtn = $('btnRotate3D');
+  const compBtn = $('btnCompass');
+  const needle = $('compassNeedle');
+  document.querySelectorAll('#viewDimGroup .seg-btn').forEach((b) => {
+    b.classList.toggle('active', (b.dataset.dim === '3d') === is3D);
+  });
+  if (btn && txt) {
+    btn.classList.toggle('is-active', is3D);
+    txt.textContent = is3D ? '2D' : '3D';
+    btn.title = is3D ? '切回 2D 正北平面视角' : '切换 3D 倾斜立体楼栋视角（也可按住鼠标右键或 Ctrl 拖动地图自由俯仰旋转）';
+  }
+  const hasRot = Math.abs(rotation % 360) >= 1;
+  rotBtn?.classList.toggle('hidden', !is3D && !hasRot);
+  compBtn?.classList.toggle('hidden', !is3D && !hasRot);
+  if (needle) {
+    needle.style.transform = `rotate(${-rotation}deg)`;
+  }
+}
+
+function applyMap3DMode(target3D) {
+  if (!mapEngine?.ready) return;
+  let focusCoord = null;
+  if (target3D && state.selectedId) {
+    const p = findPlace(state.selectedId);
+    if (p) focusCoord = [p.lng, p.lat];
+  }
+  const now3D = mapEngine.set3DMode(target3D, focusCoord);
+  if (now3D) {
+    showToast('已切到 3D 立体楼栋视角（按住右键 / Ctrl 拖动可自由俯仰旋转）');
+  } else {
+    showToast('已切回 2D 正北平面视角');
+  }
 }
 
 function syncTopControls() {
@@ -773,6 +821,58 @@ function sourceBadgeHtml(p, { link = '', compact = false } = {}) {
   return `<span class="source-pill" style="${vars}" title="房源来源：${escapeHtml(meta.label)}">${icon(meta.icon)}<span>${escapeHtml(label)}</span></span>`;
 }
 
+function renderHouseSpecsHtml(p, { compact = false } = {}) {
+  if (!p || p.kind !== 'house') return '';
+  const sp = normalizeHouseSpecs(p.specs);
+  if (!sp) return '';
+  const chips = [];
+
+  if (sp.layout) {
+    chips.push(`<span class="spec-chip is-layout">${escapeHtml(sp.layout)}</span>`);
+  }
+  if (sp.roomArea) {
+    chips.push(`<span class="spec-chip">${escapeHtml(formatRoomAreaText(sp.roomArea))}</span>`);
+  }
+  if (sp.floor || sp.elevator) {
+    const ev = HOUSE_ELEVATORS[sp.elevator];
+    if (sp.floor && ev) {
+      const warn = ev.tone === 'warn' ? 'is-warn' : '';
+      const txt = /电梯|步梯/.test(sp.floor) ? sp.floor : `${sp.floor}·${ev.label}`;
+      chips.push(`<span class="spec-chip ${warn}">${escapeHtml(txt)}</span>`);
+    } else if (sp.floor) {
+      chips.push(`<span class="spec-chip">${escapeHtml(sp.floor)}</span>`);
+    } else if (ev) {
+      chips.push(`<span class="spec-chip ${ev.tone === 'warn' ? 'is-warn' : ''}">${escapeHtml(ev.label)}</span>`);
+    }
+  }
+  if (sp.orientation) {
+    const om = HOUSE_ORIENTATION_MAP[sp.orientation];
+    const toneCls = om?.tone === 'good' ? 'is-good' : om?.tone === 'warn' ? 'is-warn' : '';
+    const txt = compact && om?.short ? om.short : om?.label || sp.orientation;
+    chips.push(`<span class="spec-chip ${toneCls}">${escapeHtml(txt)}</span>`);
+  }
+  if (sp.utilities && HOUSE_UTILITIES[sp.utilities]) {
+    const um = HOUSE_UTILITIES[sp.utilities];
+    chips.push(`<span class="spec-chip ${um.tone === 'good' ? 'is-good' : 'is-warn'}">${escapeHtml(compact ? um.short : um.label)}</span>`);
+  }
+  if (sp.lease && (!compact || chips.length <= 3)) {
+    chips.push(`<span class="spec-chip">${escapeHtml(sp.lease)}</span>`);
+  }
+  for (const tk of sp.tags || []) {
+    const tm = HOUSE_TAGS[tk];
+    if (!tm) continue;
+    const toneCls = tm.tone === 'good' ? 'is-good' : tm.tone === 'warn' ? 'is-warn' : '';
+    chips.push(`<span class="spec-chip ${toneCls}">${escapeHtml(compact ? tm.short : tm.label)}</span>`);
+  }
+
+  if (!chips.length) return '';
+  if (compact && chips.length > 6) {
+    const rest = chips.length - 6;
+    return `<div class="hr-specs">${chips.slice(0, 6).join('')}<span class="spec-chip">+${rest}</span></div>`;
+  }
+  return `<div class="${compact ? 'hr-specs' : 'pc-specs'}">${chips.join('')}</div>`;
+}
+
 function closeStatusPopover() {
   state.statusMenuTargetId = '';
   $('statusPopover')?.classList.add('hidden');
@@ -825,11 +925,12 @@ function openStatusPopover(anchorEl, placeId) {
 
 function renderCommute(p) {
   if (p.kind === 'spot') return '';
+  const ebike = p.commute?.ebike;
   const cycling = p.commute?.cycling;
   const transit = p.commute?.transit;
-  if (!cycling && !transit) {
+  if (!ebike && !cycling && !transit) {
     if (state.pendingCommute.has(p.id)) {
-      return `<div class="pc-commute-pending"><span class="spinner"></span>正在测算去公司的通勤时间…</div>`;
+      return `<div class="pc-commute-pending"><span class="spinner"></span>正在调高德接口测算通勤时间…</div>`;
     }
     return state.readonly
       ? ''
@@ -837,17 +938,18 @@ function renderCommute(p) {
           <button class="card-link-btn push-right" data-action="recalc-commute" data-id="${escapeHtml(p.id)}">重新测算</button></div>`;
   }
 
+  const ebikeMin = ebike?.durationMin;
   const bikeMin = cycling?.durationMin;
-  const ebikeMin = ebikeMinutes(cycling?.distanceMeters);
   const transitMin = transit?.durationMin;
-  const km = cycling?.distanceMeters ? (cycling.distanceMeters / 1000).toFixed(1) : '';
+  const ebikeKm = ebike?.distanceMeters ? (ebike.distanceMeters / 1000).toFixed(1) : '';
+  const bikeKm = cycling?.distanceMeters ? (cycling.distanceMeters / 1000).toFixed(1) : '';
 
   const seg = ({ mode, iconId, title, min, sub, action, routeMode }) => {
     const has = Number.isFinite(min);
     const classes = ['cm-seg'];
     // 与地图标签同一口径的那一段高亮
     if (has && mode === state.commuteMode) classes.push('is-fastest');
-    const routeKey = mode !== 'ebike' ? `${p.id}:${routeMode}` : '';
+    const routeKey = `${p.id}:${routeMode}`;
     if (routeKey && state.activeRoute === routeKey) classes.push('is-active');
     return `
       <button type="button" class="${classes.join(' ')}" ${routeKey ? `data-route="${escapeHtml(routeKey)}"` : ''} ${
@@ -864,8 +966,8 @@ function renderCommute(p) {
 
   return `
     <div class="pc-commute">
-      ${seg({ mode: 'bike', iconId: 'i-bike', title: '自行车', min: bikeMin, sub: km ? `${km} km` : '', action: 'draw-bike', routeMode: 'cycling' })}
-      ${seg({ mode: 'ebike', iconId: 'i-scooter', title: '小电驴', min: ebikeMin, sub: `按${EBIKE_SPEED_KMH}km/h`, action: 'draw-bike', routeMode: 'cycling' })}
+      ${seg({ mode: 'ebike', iconId: 'i-scooter', title: '电动车', min: ebikeMin, sub: ebikeKm ? `${ebikeKm} km` : '', action: 'draw-ebike', routeMode: 'ebike' })}
+      ${seg({ mode: 'bike', iconId: 'i-bike', title: '单车', min: bikeMin, sub: bikeKm ? `${bikeKm} km` : '', action: 'draw-bike', routeMode: 'cycling' })}
       ${seg({ mode: 'transit', iconId: 'i-metro', title: '地铁/公交', min: transitMin, sub: transit?.summary || '', action: 'draw-transit', routeMode: 'transit' })}
     </div>`;
 }
@@ -891,8 +993,8 @@ function renderGallery(p, max = 4) {
 function ownerActionsHtml(id) {
   if (state.readonly) return '';
   return `<div class="pc-footer-group pc-owner-actions">
-    <button class="card-link-btn icon-only" data-action="edit" data-id="${id}" title="修改" aria-label="修改">${icon('i-pencil')}</button>
-    <button class="card-link-btn icon-only danger" data-action="delete" data-id="${id}" title="删除" aria-label="删除">${icon('i-trash')}</button>
+    <button type="button" class="card-link-btn" data-action="edit" data-id="${id}">编辑</button>
+    <button type="button" class="card-link-btn danger" data-action="delete" data-id="${id}">删除</button>
   </div>`;
 }
 
@@ -957,6 +1059,7 @@ function renderCard(p, i, ctx = {}) {
         </div>
       </div>
       ${priceNote ? `<div class="pc-price-note">${icon('💰')}${escapeHtml(priceNote)}</div>` : ''}
+      ${renderHouseSpecsHtml(p)}
       ${p.address ? `<div class="pc-meta pc-addr-row"><span class="pc-addr-text" title="${escapeHtml(p.address)}">${escapeHtml(p.address)}</span></div>` : ''}
       ${renderCommute(p)}
       ${notesHtml ? `<div class="pc-notes">${notesHtml}</div>` : ''}
@@ -1036,8 +1139,11 @@ function renderHouseRow(h, { area, houses, sharedPlace }) {
     if (pick) ownCommute = `<span class="hr-own-commute" title="这套离小区测算点较远，单独测算">${icon(COMMUTE_MODES[pick.mode].icon)}${pick.min}′</span>`;
   }
 
+  const specsFullHtml = renderHouseSpecsHtml(h);
+  const specsCompactHtml = !open ? renderHouseSpecsHtml(h, { compact: true }) : '';
   const detail = open
     ? `<div class="hr-detail">
+        ${specsFullHtml}
         ${priceNote ? `<div class="pc-price-note">${icon('💰')}${escapeHtml(priceNote)}</div>` : ''}
         ${notesHtml ? `<div class="pc-notes">${notesHtml}</div>` : ''}
         ${renderGallery(h, 8)}
@@ -1055,9 +1161,7 @@ function renderHouseRow(h, { area, houses, sharedPlace }) {
           ${ownerActionsHtml(id)}
         </div>
       </div>`
-    : !fromNotes && notesHtml
-    ? `<div class="hr-note">${notesHtml}</div>`
-    : '';
+    : `${specsCompactHtml}${!fromNotes && notesHtml ? `<div class="hr-note">${notesHtml}</div>` : ''}`;
 
   const rowSrcBadge = !open ? sourceBadgeHtml(h, { link, compact: true }) : '';
   const rowMutedCls = isMutedStatus(st) ? 'st-muted' : '';
@@ -1072,7 +1176,7 @@ function renderHouseRow(h, { area, houses, sharedPlace }) {
         ${ownCommute}
         ${thumbs}
         <span class="hr-tail">
-          ${rowSrcBadge || (link && !open ? `<a class="card-link-btn icon-only" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" title="打开房源帖">${icon('i-link')}</a>` : '')}
+          ${rowSrcBadge || (link && !open ? `<a class="card-link-btn" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" title="打开房源帖">原帖</a>` : '')}
           ${statusBtnHtml(h, { compact: true })}
           <span class="hr-chevron" aria-hidden="true">${open ? '▴' : '▾'}</span>
         </span>
@@ -1870,6 +1974,105 @@ function setModalStatusValue(stKey = '') {
   });
 }
 
+function ensureHouseSpecsRendered() {
+  const layoutWrap = $('specLayoutPresets');
+  if (layoutWrap && layoutWrap.childElementCount === 0) {
+    layoutWrap.innerHTML = HOUSE_LAYOUT_PRESETS.map(
+      (l) => `<button type="button" class="hs-mini-pill" data-layout="${escapeHtml(l)}">${escapeHtml(l)}</button>`
+    ).join('');
+  }
+  const elevWrap = $('specElevatorSelector');
+  if (elevWrap && elevWrap.childElementCount === 0) {
+    elevWrap.innerHTML = HOUSE_ELEVATOR_LIST.map(
+      (e) => `<button type="button" class="hs-chip tone-${e.tone}" data-elev="${e.key}">${escapeHtml(e.label)}</button>`
+    ).join('');
+  }
+  const orientWrap = $('specOrientationSelector');
+  if (orientWrap && orientWrap.childElementCount === 0) {
+    orientWrap.innerHTML = HOUSE_ORIENTATIONS.map(
+      (o) => `<button type="button" class="hs-chip tone-${o.tone}" data-orient="${escapeHtml(o.key)}">${escapeHtml(o.label)}</button>`
+    ).join('');
+  }
+  const utilWrap = $('specUtilitiesSelector');
+  if (utilWrap && utilWrap.childElementCount === 0) {
+    utilWrap.innerHTML = HOUSE_UTILITY_LIST.map(
+      (u) => `<button type="button" class="hs-chip tone-${u.tone}" data-util="${u.key}">${escapeHtml(u.label)}</button>`
+    ).join('');
+  }
+  const tagsWrap = $('specTagsSelector');
+  if (tagsWrap && tagsWrap.childElementCount === 0) {
+    tagsWrap.innerHTML = HOUSE_TAG_LIST.map(
+      (t) => `<button type="button" class="hs-chip tone-${t.tone}" data-tag="${t.key}">${escapeHtml(t.label)}</button>`
+    ).join('');
+  }
+}
+
+function syncHouseSpecsUI() {
+  ensureHouseSpecsRendered();
+  const curLayout = ($('specLayout')?.value || '').trim();
+  document.querySelectorAll('#specLayoutPresets .hs-mini-pill').forEach((b) => {
+    b.classList.toggle('active', Boolean(curLayout) && b.dataset.layout === curLayout);
+  });
+  document.querySelectorAll('#specElevatorSelector .hs-chip').forEach((b) => {
+    b.classList.toggle('active', b.dataset.elev === state.modalSpecs.elevator);
+  });
+  document.querySelectorAll('#specOrientationSelector .hs-chip').forEach((b) => {
+    b.classList.toggle('active', b.dataset.orient === state.modalSpecs.orientation);
+  });
+  document.querySelectorAll('#specUtilitiesSelector .hs-chip').forEach((b) => {
+    b.classList.toggle('active', b.dataset.util === state.modalSpecs.utilities);
+  });
+  const tagSet = new Set(state.modalSpecs.tags || []);
+  document.querySelectorAll('#specTagsSelector .hs-chip').forEach((b) => {
+    b.classList.toggle('active', tagSet.has(b.dataset.tag));
+  });
+}
+
+function setModalHouseSpecs(raw = null) {
+  ensureHouseSpecsRendered();
+  const sp = normalizeHouseSpecs(raw) || {};
+  if ($('specLayout')) $('specLayout').value = sp.layout || '';
+  if ($('specRoomArea')) $('specRoomArea').value = (sp.roomArea || '').replace(/㎡$/i, '');
+  if ($('specFloor')) $('specFloor').value = sp.floor || '';
+  if ($('specLease')) $('specLease').value = sp.lease || '';
+  state.modalSpecs = {
+    elevator: sp.elevator || '',
+    orientation: sp.orientation || '',
+    utilities: sp.utilities || '',
+    tags: Array.isArray(sp.tags) ? [...sp.tags] : []
+  };
+  syncHouseSpecsUI();
+}
+
+function mergeModalHouseSpecs(raw = null) {
+  const sp = normalizeHouseSpecs(raw);
+  if (!sp) return;
+  if (sp.layout && !$('specLayout').value.trim()) $('specLayout').value = sp.layout;
+  if (sp.roomArea && !$('specRoomArea').value.trim()) $('specRoomArea').value = sp.roomArea.replace(/㎡$/i, '');
+  if (sp.floor && !$('specFloor').value.trim()) $('specFloor').value = sp.floor;
+  if (sp.lease && !$('specLease').value.trim()) $('specLease').value = sp.lease;
+  if (sp.elevator && !state.modalSpecs.elevator) state.modalSpecs.elevator = sp.elevator;
+  if (sp.orientation && !state.modalSpecs.orientation) state.modalSpecs.orientation = sp.orientation;
+  if (sp.utilities && !state.modalSpecs.utilities) state.modalSpecs.utilities = sp.utilities;
+  if (Array.isArray(sp.tags) && sp.tags.length) {
+    state.modalSpecs.tags = [...new Set([...(state.modalSpecs.tags || []), ...sp.tags])];
+  }
+  syncHouseSpecsUI();
+}
+
+function collectModalHouseSpecs() {
+  return normalizeHouseSpecs({
+    layout: $('specLayout')?.value || '',
+    roomArea: $('specRoomArea')?.value || '',
+    floor: $('specFloor')?.value || '',
+    elevator: state.modalSpecs.elevator,
+    orientation: state.modalSpecs.orientation,
+    utilities: state.modalSpecs.utilities,
+    lease: $('specLease')?.value || '',
+    tags: state.modalSpecs.tags
+  });
+}
+
 function applyModalLocationCandidate(cand) {
   if (!cand || !Number.isFinite(Number(cand.lng)) || !Number.isFinite(Number(cand.lat))) return;
   $('placeLng').value = String(cand.lng);
@@ -1990,6 +2193,7 @@ async function runSmartRecognize(rawText, { presetSource = '', intoOpenPlaceModa
       state.sourceTouched = true;
       setHouseSourceValue(finalSource);
     }
+    if (parsed.specs) mergeModalHouseSpecs(parsed.specs);
     if (!Number.isFinite(Number($('placeLng').value)) || !$('placeLng').value) {
       renderModalPoiCandidates(parsed.candidates || [], 0);
       if (parsed.candidates?.[0]) applyModalLocationCandidate(parsed.candidates[0]);
@@ -2022,6 +2226,7 @@ async function runSmartRecognize(rawText, { presetSource = '', intoOpenPlaceModa
   setKindRadio('house');
   setHouseSourceValue(finalSource);
   setModalStatusValue('todo');
+  setModalHouseSpecs(parsed.specs || null);
   renderModalPoiCandidates(parsed.candidates || [], 0);
   if (firstCand) applyModalLocationCandidate(firstCand);
 
@@ -2045,6 +2250,7 @@ function setKindRadio(kind) {
   });
   $('spotCategoryGroup')?.classList.toggle('hidden', kind !== 'spot');
   $('houseSourceGroup')?.classList.toggle('hidden', kind !== 'house');
+  $('houseSpecsGroup')?.classList.toggle('hidden', kind !== 'house');
   $('placeStatusGroup')?.classList.toggle('hidden', kind === 'spot');
 }
 
@@ -2083,6 +2289,7 @@ function openAddModal(poi, forcedKind = null, forcedSpotCat = null, parentAreaId
   setSpotCategoryRadio(inferredCat);
   setHouseSourceValue('');
   setModalStatusValue('');
+  setModalHouseSpecs(null);
   setKindRadio(forcedKind || guessDefaultKind(poi.name, poi.type));
   openModal('placeModal');
 }
@@ -2115,16 +2322,32 @@ function openEditModal(placeId) {
   setSpotCategoryRadio(inferSpotCategory(p));
   setHouseSourceValue(inferHouseSource(p));
   setModalStatusValue(placeStatus(p));
+  setModalHouseSpecs(p.specs || null);
   setKindRadio(p.kind || 'area');
   openModal('placeModal');
 }
 
 // 异步测算结束后一律按 id 重新查找最新对象再写入，绝不写到已脱离状态树的旧引用上
-async function computeCommuteFor(id) {
+async function computeCommuteFor(id, { force = false } = {}) {
   const p = findPlace(id);
   if (!p || p.kind === 'spot') return false;
   const comp = state.store.company;
   const { lng, lat } = p;
+  if (!force) {
+    const sibling = state.store.places.find(
+      (other) =>
+        other.id !== id &&
+        other.kind !== 'spot' &&
+        !state.pendingCommute.has(other.id) &&
+        other.commute?.commuteVer === 2 &&
+        distanceMeters(other.lng, other.lat, lng, lat) <= 15
+    );
+    if (sibling?.commute) {
+      p.commute = structuredClone(sibling.commute);
+      state.pendingCommute.delete(id);
+      return true;
+    }
+  }
   state.pendingCommute.add(id);
   try {
     const commute = await calculateRealCommute({ fromLng: lng, fromLat: lat, toLng: comp.lng, toLat: comp.lat });
@@ -2160,7 +2383,9 @@ async function backfillMissingData() {
   const needBoundary = state.store.places.filter(
     (p) => p.kind !== 'spot' && (!p.boundary || p.boundary.shapeType !== 'polygon')
   );
-  const needCommute = state.store.places.filter((p) => p.kind !== 'spot' && !p.commute?.cycling && !p.commute?.transit);
+  const needCommute = state.store.places.filter(
+    (p) => p.kind !== 'spot' && (!p.commute || p.commute.commuteVer !== 2)
+  );
   needCommute.forEach((p) => state.pendingCommute.add(p.id));
   if (needCommute.length) renderPlaceList();
 
@@ -2267,8 +2492,12 @@ async function recalcAllPlacesCommute() {
   await persistStore();
   refreshAll();
   showToast('正在重新计算所有地点到新公司的通勤时间…');
-  const ids = state.store.places.filter((p) => p.kind !== 'spot').map((p) => p.id);
-  ids.forEach((id) => state.pendingCommute.add(id));
+  const targets = state.store.places.filter((p) => p.kind !== 'spot');
+  targets.forEach((p) => {
+    p.commute = null;
+    state.pendingCommute.add(p.id);
+  });
+  const ids = targets.map((p) => p.id);
   renderPlaceList();
   for (const id of ids) await computeCommuteFor(id);
   await persistStore();
@@ -2912,6 +3141,40 @@ function bindEvents() {
     const next = chip.dataset.st === state.modalStatus ? '' : chip.dataset.st;
     setModalStatusValue(next);
   });
+  $('specLayout')?.addEventListener('input', () => syncHouseSpecsUI());
+  $('specLayoutPresets')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.hs-mini-pill[data-layout]');
+    if (!btn) return;
+    const cur = ($('specLayout').value || '').trim();
+    $('specLayout').value = cur === btn.dataset.layout ? '' : btn.dataset.layout;
+    syncHouseSpecsUI();
+  });
+  $('specElevatorSelector')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.hs-chip[data-elev]');
+    if (!btn) return;
+    state.modalSpecs.elevator = state.modalSpecs.elevator === btn.dataset.elev ? '' : btn.dataset.elev;
+    syncHouseSpecsUI();
+  });
+  $('specOrientationSelector')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.hs-chip[data-orient]');
+    if (!btn) return;
+    state.modalSpecs.orientation = state.modalSpecs.orientation === btn.dataset.orient ? '' : btn.dataset.orient;
+    syncHouseSpecsUI();
+  });
+  $('specUtilitiesSelector')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.hs-chip[data-util]');
+    if (!btn) return;
+    state.modalSpecs.utilities = state.modalSpecs.utilities === btn.dataset.util ? '' : btn.dataset.util;
+    syncHouseSpecsUI();
+  });
+  $('specTagsSelector')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.hs-chip[data-tag]');
+    if (!btn) return;
+    const tk = btn.dataset.tag;
+    const cur = state.modalSpecs.tags || [];
+    state.modalSpecs.tags = cur.includes(tk) ? cur.filter((x) => x !== tk) : [...cur, tk];
+    syncHouseSpecsUI();
+  });
   $('placeLink').addEventListener('input', () => {
     const raw = $('placeLink').value;
     // 如果把整段小红书分享口令粘贴到了链接框，自动剥出干净 URL 并识别来源
@@ -3152,6 +3415,7 @@ function bindEvents() {
         ? state.modalSource || inferHouseSource({ link, notes: $('placeNotes').value.trim() })
         : '';
     const selectedStatus = kind !== 'spot' && PLACE_STATUS[state.modalStatus] ? state.modalStatus : '';
+    const houseSpecs = kind === 'house' ? collectModalHouseSpecs() : null;
 
     const item = {
       name: cleanedName,
@@ -3160,6 +3424,7 @@ function bindEvents() {
       ...(selectedSource ? { source: selectedSource } : {}),
       ...(selectedStatus ? { status: selectedStatus } : {}),
       ...(selectedSpotCat ? { spotCategory: selectedSpotCat } : {}),
+      ...(houseSpecs ? { specs: houseSpecs } : {}),
       ...(cleanImages.length > 0 ? { images: cleanImages } : {}),
       price: $('placePrice').value.trim(),
       link,
@@ -3182,11 +3447,12 @@ function bindEvents() {
       }
       const geoChanged = existing.lng !== lng || existing.lat !== lat;
       needBoundary = geoChanged || existing.name !== item.name || existing.kind !== kind || !existing.boundary;
-      needCommute = kind !== 'spot' && (geoChanged || !existing.commute);
+      needCommute = kind !== 'spot' && (geoChanged || !existing.commute || existing.commute.commuteVer !== 2);
       Object.assign(existing, item);
       if (!parentArea) delete existing.areaId;
       if (!selectedSource) delete existing.source;
       if (!selectedStatus) delete existing.status;
+      if (!houseSpecs) delete existing.specs;
       if (cleanImages.length === 0) delete existing.images;
       if (kind === 'spot') {
         existing.commute = null;
@@ -3202,8 +3468,8 @@ function bindEvents() {
           target.boundary = parentArea.boundary;
           needBoundary = false;
         }
-        if (parentArea.commute) {
-          target.commute = parentArea.commute;
+        if (parentArea.commute?.commuteVer === 2) {
+          target.commute = structuredClone(parentArea.commute);
           needCommute = false;
         }
       }
@@ -3340,8 +3606,8 @@ function bindEvents() {
         return;
       }
 
-      if (action === 'draw-bike' || action === 'draw-transit') {
-        const mode = action === 'draw-bike' ? 'cycling' : 'transit';
+      if (action === 'draw-ebike' || action === 'draw-bike' || action === 'draw-transit') {
+        const mode = action === 'draw-ebike' ? 'ebike' : action === 'draw-bike' ? 'cycling' : 'transit';
         const ok = mapEngine?.drawCommuteRoute(place.commute, mode, { startColor: kindColor });
         if (!ok) return showToast('暂无这条路线的数据');
         state.activeRoute = `${id}:${mode}`;
@@ -3352,19 +3618,28 @@ function bindEvents() {
         updateSelectionUI();
         syncOverlayStates();
         if (mqMobile.matches) setSheet('peek');
-        if (mode === 'cycling') {
+        if (mode === 'ebike') {
+          const eb = place.commute.ebike;
+          showOverlayBanner(
+            `${cleanDisplayTitle(place.name)} → 公司：电动车 ${eb.durationMin} 分 · ${(eb.distanceMeters / 1000).toFixed(1)} km（高德 v5 电动车导航）`,
+            'i-scooter'
+          );
+        } else if (mode === 'cycling') {
           const c = place.commute.cycling;
-          showOverlayBanner(`${cleanDisplayTitle(place.name)} → 公司：自行车 ${c.durationMin} 分 · 小电驴约 ${ebikeMinutes(c.distanceMeters)} 分 · ${(c.distanceMeters / 1000).toFixed(1)} km`, 'i-bike');
+          showOverlayBanner(
+            `${cleanDisplayTitle(place.name)} → 公司：单车 ${c.durationMin} 分 · ${(c.distanceMeters / 1000).toFixed(1)} km（高德 v5 骑行导航）`,
+            'i-bike'
+          );
         } else {
           const t = place.commute.transit;
-          showOverlayBanner(`${cleanDisplayTitle(place.name)} → 公司：地铁/公交约 ${t.durationMin} 分 · ${t.summary}`, 'i-metro');
+          showOverlayBanner(`${cleanDisplayTitle(place.name)} → 公司：地铁/公交 ${t.durationMin} 分 · ${t.summary}`, 'i-metro');
         }
       } else if (action === 'open-lightbox') {
         openLightbox(place.images, Number(actionEl.dataset.imgIdx) || 0, cleanDisplayTitle(place.name));
       } else if (!state.readonly && action === 'recalc-commute') {
         state.pendingCommute.add(id);
         renderPlaceList();
-        const ok = await computeCommuteFor(id);
+        const ok = await computeCommuteFor(id, { force: true });
         if (ok) await persistStore();
         renderPlaceList();
         mapEngine?.renderPlaces(state.store.places, state.filterKind, state.spotCategoryFilter);
@@ -3453,6 +3728,25 @@ function bindEvents() {
       state.store.settings.showMetro = e.target.checked;
       persistStore();
     }
+  });
+
+  $('viewDimGroup')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn[data-dim]');
+    if (!btn || !mapEngine?.ready) return;
+    const want3D = btn.dataset.dim === '3d';
+    if (want3D === mapEngine.is3D && (!want3D || Number(mapEngine.map?.getPitch?.() || 0) >= 20)) return;
+    applyMap3DMode(want3D);
+  });
+
+  $('btnToggle3D')?.addEventListener('click', () => {
+    if (!mapEngine?.ready) return;
+    applyMap3DMode(!mapEngine.is3D);
+  });
+
+  $('btnRotate3D')?.addEventListener('click', () => mapEngine?.rotateBy(45));
+  $('btnCompass')?.addEventListener('click', () => {
+    mapEngine?.resetNorth();
+    showToast('已回正北（上北下南左西右东）');
   });
 
   $('btnResetView').addEventListener('click', () => mapEngine?.resetDefaultView());

@@ -126,13 +126,19 @@
         <button id="btnCancelPick" class="banner-close-btn">取消 <kbd>Esc</kbd></button>
       </div>
 
-      <!-- 右上角：底图 + 地铁 + 飞书 -->
+      <!-- 右上角：2D/3D + 底图 + 地铁 + 飞书 -->
       <div class="map-top-controls" id="mapTopControls">
-        <div class="seg glass style-seg-group" id="baseStyleGroup">
-          <button class="seg-btn" data-style="minimal" title="只留道路水系绿地，最干净">极简</button>
-          <button class="seg-btn active" data-style="minimal_building" title="去掉杂乱商铺文字，保留楼栋形状">楼栋</button>
-          <button class="seg-btn" data-style="standard" title="临时切回普通高德地图核对细节">标准</button>
-          <button class="seg-btn" data-style="satellite" title="卫星航拍图（看工地、握手楼密度）">卫星</button>
+        <div class="map-top-style-bar">
+          <div class="seg glass style-seg-group view-dim-group" id="viewDimGroup" role="group" aria-label="2D 与 3D 视角切换">
+            <button type="button" class="seg-btn active" data-dim="2d" title="2D 正北平面俯视">2D</button>
+            <button type="button" class="seg-btn" data-dim="3d" title="3D 倾斜立体楼栋视角（也可直接在地图上按住鼠标右键或 Ctrl 拖动自由推拉俯仰与旋转）">3D</button>
+          </div>
+          <div class="seg glass style-seg-group" id="baseStyleGroup">
+            <button class="seg-btn" data-style="minimal" title="只留道路水系绿地，最干净">极简</button>
+            <button class="seg-btn active" data-style="minimal_building" title="去掉杂乱商铺文字，保留楼栋形状">楼栋</button>
+            <button class="seg-btn" data-style="standard" title="临时切回普通高德地图核对细节">标准</button>
+            <button class="seg-btn" data-style="satellite" title="卫星航拍图（看工地、握手楼密度）">卫星</button>
+          </div>
         </div>
         <div class="map-top-row">
           <button type="button" id="btnStyleToggle" class="glass-pill style-toggle-btn" title="切换底图" aria-label="切换底图">
@@ -151,6 +157,15 @@
 
       <!-- 右下角：视角按钮列 -->
       <div class="map-side-controls glass">
+        <button id="btnToggle3D" class="map-ctrl-btn ctrl-3d-btn" title="切换 2D 平面 / 3D 倾斜立体楼栋视角（看楼高、楼间距与朝向采光）" aria-label="切换 2D 或 3D 视角">
+          <span id="btnToggle3DText" class="ctrl-3d-text">3D</span>
+        </button>
+        <button id="btnRotate3D" class="map-ctrl-btn hidden" title="顺时针旋转 45° 环绕看楼栋朝向（也可按住鼠标右键或 Ctrl 拖动自由旋转）" aria-label="旋转 3D 视角">
+          <span class="i is-sym" aria-hidden="true">↻</span>
+        </button>
+        <button id="btnCompass" class="map-ctrl-btn hidden" title="当前北方朝向（点击回正北：上北下南）" aria-label="回正北">
+          <span id="compassNeedle" class="compass-needle" aria-hidden="true"><i class="cn-n"></i><i class="cn-s"></i></span>
+        </button>
         <button id="btnLocateMe" class="map-ctrl-btn" title="显示我的位置" aria-label="我的位置"><span class="i" aria-hidden="true">📍</span></button>
         <button id="btnResetView" class="map-ctrl-btn" title="回到默认视角" aria-label="默认视角"><span class="i" aria-hidden="true">🎯</span></button>
         <button id="btnSaveCurrentView" class="map-ctrl-btn owner-only" title="把当前画面保存为每次打开的默认视角" aria-label="设为默认视角"><span class="i" aria-hidden="true">📌</span></button>
@@ -276,11 +291,62 @@
         <div class="form-row two-col">
           <div class="form-group">
             <label for="placePrice">租金 / 价位 <em>选填</em></label>
-            <input type="text" id="placePrice" placeholder="2800 或 2.5k-3.5k" inputmode="text" />
+            <input type="text" id="placePrice" placeholder="2800 或 3000+200管理费" inputmode="text" />
           </div>
           <div class="form-group">
             <label for="placeLink">房源链接 <em>选填</em></label>
             <input type="url" id="placeLink" placeholder="https://…" />
+          </div>
+        </div>
+
+        <!-- 房屋结构化参数（仅「具体房子」展开，全选填；点选胶囊即可快速录入，粘贴文案也会自动提取） -->
+        <div class="house-specs-box hidden" id="houseSpecsGroup">
+          <div class="hs-header">
+            <span class="hs-title">房屋参数 <em>全选填 · 点选即填，再点取消</em></span>
+          </div>
+
+          <div class="form-row hs-row-layout">
+            <div class="form-group">
+              <label for="specLayout">户型</label>
+              <input type="text" id="specLayout" placeholder="如 一房一厅 / 单间" maxlength="18" />
+              <div class="hs-quick-pills" id="specLayoutPresets"></div>
+            </div>
+            <div class="form-group hs-col-narrow">
+              <label for="specRoomArea">面积</label>
+              <div class="input-with-unit">
+                <input type="text" id="specRoomArea" placeholder="如 38" inputmode="decimal" maxlength="10" />
+                <span class="input-unit">㎡</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-row two-col">
+            <div class="form-group">
+              <label for="specFloor">楼层与电梯</label>
+              <div class="hs-floor-combo">
+                <input type="text" id="specFloor" placeholder="如 8/28层 或 6楼" maxlength="18" />
+                <div class="hs-inline-seg" id="specElevatorSelector"></div>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="specLease">租期 / 入住时间</label>
+              <input type="text" id="specLease" placeholder="如 押二付一 · 随时入住" maxlength="28" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>朝向采光</label>
+            <div class="hs-chip-row" id="specOrientationSelector"></div>
+          </div>
+
+          <div class="form-group">
+            <label>水电计费</label>
+            <div class="hs-chip-row" id="specUtilitiesSelector"></div>
+          </div>
+
+          <div class="form-group">
+            <label>看房实况标签 <em>可多选 · 绿标加分 / 橙标避雷</em></label>
+            <div class="hs-chip-row" id="specTagsSelector"></div>
           </div>
         </div>
 

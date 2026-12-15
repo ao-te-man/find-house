@@ -1693,6 +1693,244 @@ body.is-resizing {
   text-overflow: ellipsis;
 }
 
+/* ==================== 房源结构化参数胶囊（卡片 & 小区对比行 & 弹窗面板） ==================== */
+.pc-specs,
+.hr-specs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.pc-specs {
+  margin-top: -1px;
+}
+
+.hr-specs {
+  margin: -3px 8px 7px calc(8px + 78px + 10px);
+  gap: 4px;
+}
+
+.hr-specs + .hr-note {
+  margin-top: -2px;
+}
+
+.hr-detail .pc-specs {
+  margin-bottom: 2px;
+}
+
+.spec-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background: var(--canvas-2);
+  color: var(--ink-2);
+  box-shadow: inset 0 0 0 0.5px rgba(17, 17, 26, 0.07);
+}
+
+.hr-specs .spec-chip {
+  height: 19px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.spec-chip .i {
+  font-size: 11.5px;
+}
+
+.hr-specs .spec-chip .i {
+  font-size: 10.5px;
+}
+
+.spec-chip.is-layout {
+  background: rgba(37, 99, 235, 0.08);
+  color: #1d4ed8;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 0.5px rgba(37, 99, 235, 0.16);
+}
+
+.spec-chip.is-good {
+  background: rgba(22, 163, 74, 0.085);
+  color: #15803d;
+  box-shadow: inset 0 0 0 0.5px rgba(22, 163, 74, 0.18);
+}
+
+.spec-chip.is-warn {
+  background: rgba(217, 119, 6, 0.1);
+  color: #b45309;
+  box-shadow: inset 0 0 0 0.5px rgba(217, 119, 6, 0.22);
+}
+
+/* 弹窗内房屋参数面板 */
+.house-specs-box {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 12px 13px;
+  border-radius: 13px;
+  background: rgba(246, 246, 244, 0.72);
+  box-shadow: inset 0 0 0 1px rgba(17, 17, 26, 0.06);
+}
+
+.house-specs-box .form-group input {
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgba(17, 17, 26, 0.09);
+}
+
+.house-specs-box .form-group input:focus {
+  box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 3px var(--accent-soft);
+}
+
+.hs-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.hs-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink-1);
+}
+
+.hs-title em {
+  font-style: normal;
+  font-weight: 400;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  margin-left: 5px;
+}
+
+.hs-row-layout {
+  display: grid;
+  grid-template-columns: 1fr 118px;
+  gap: 10px;
+  align-items: start;
+}
+
+.input-with-unit {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.input-with-unit input {
+  width: 100%;
+  padding-right: 28px !important;
+}
+
+.input-unit {
+  position: absolute;
+  right: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+
+.hs-quick-pills,
+.hs-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.hs-quick-pills {
+  margin-top: 2px;
+}
+
+.hs-mini-pill {
+  height: 23px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgba(17, 17, 26, 0.09);
+  transition: all var(--d-fast);
+}
+
+.hs-mini-pill:hover {
+  background: var(--surface-2);
+  color: var(--ink-1);
+}
+
+.hs-mini-pill.active {
+  background: var(--ink-1);
+  color: #fff;
+  box-shadow: none;
+}
+
+.hs-floor-combo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hs-floor-combo input {
+  flex: 1;
+  min-width: 0;
+}
+
+.hs-inline-seg {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.hs-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 29px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgba(17, 17, 26, 0.09);
+  transition: all var(--d-fast);
+}
+
+.hs-chip:hover {
+  background: var(--surface-2);
+  color: var(--ink-1);
+}
+
+.hs-chip .i {
+  font-size: 13px;
+}
+
+.hs-chip.active {
+  background: var(--ink-1);
+  color: #fff;
+  box-shadow: none;
+}
+
+.hs-chip.tone-good.active {
+  background: #ecfdf3;
+  color: #15803d;
+  box-shadow: inset 0 0 0 1.5px #16a34a;
+  font-weight: 600;
+}
+
+.hs-chip.tone-warn.active {
+  background: #fffbeb;
+  color: #b45309;
+  box-shadow: inset 0 0 0 1.5px #d97706;
+  font-weight: 600;
+}
+
 .hr-detail {
   display: flex;
   flex-direction: column;
@@ -2214,6 +2452,10 @@ body.is-resizing {
   color: var(--ink-1);
 }
 
+.card-link-btn.danger {
+  color: rgba(217, 45, 32, 0.78);
+}
+
 .card-link-btn.danger:hover {
   background: var(--danger-soft);
   color: var(--danger);
@@ -2328,6 +2570,18 @@ body.is-resizing {
 
 .map-top-controls > * {
   pointer-events: auto;
+}
+
+.map-top-style-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.view-dim-group .seg-btn {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
 }
 
 .style-seg-group {
@@ -2468,6 +2722,51 @@ body.is-resizing {
 
 .map-ctrl-btn.is-active {
   color: var(--accent);
+}
+
+.ctrl-3d-text {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ctrl-3d-btn.is-active {
+  background: var(--ink-1);
+  color: #fff;
+}
+
+.ctrl-3d-btn.is-active:hover {
+  background: #27272f;
+}
+
+/* 3D 实时正北罗盘指针（红针始终指向正北，方便核对房间朝南/朝东南采光） */
+.compass-needle {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  transition: transform 80ms linear;
+}
+
+.compass-needle .cn-n,
+.compass-needle .cn-s {
+  display: block;
+  width: 0;
+  height: 0;
+  border-left: 3.6px solid transparent;
+  border-right: 3.6px solid transparent;
+}
+
+.compass-needle .cn-n {
+  border-bottom: 8px solid #ef4444;
+}
+
+.compass-needle .cn-s {
+  border-top: 8px solid #94a3b8;
 }
 
 /* —— 地图加载状态 —— */
@@ -4696,26 +4995,39 @@ body:not(.is-readonly) .visitor-only {
     height: 36px;
   }
 
-  /* 底图切换收进一个 🗺️ 按钮；手机端不提供「标准」 */
+  /* 底图切换收进一个 🗺️ 按钮；2D/3D 分段开关始终保留在地图顶部可直接点按 */
   .style-toggle-btn {
     display: inline-flex;
   }
 
-  .style-seg-group {
+  #baseStyleGroup {
     display: none;
   }
 
-  .map-top-controls.styles-open .style-seg-group {
+  .map-top-controls.styles-open #baseStyleGroup {
     display: inline-flex;
   }
 
-  .style-seg-group .seg-btn[data-style="standard"] {
+  #baseStyleGroup .seg-btn[data-style="standard"] {
     display: none;
   }
 
   /* 房源行：价格列略窄 */
   .hr-price {
     min-width: 70px;
+  }
+
+  .hr-specs,
+  .hr-note {
+    margin-left: calc(8px + 70px + 10px);
+  }
+
+  .hs-row-layout {
+    grid-template-columns: 1fr 96px;
+  }
+
+  .hs-floor-combo {
+    flex-wrap: wrap;
   }
 
   .hr-note,
