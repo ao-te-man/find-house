@@ -760,7 +760,7 @@ function renderNotesHtml(raw = '') {
   for (const m of s.matchAll(URL_RE)) {
     html += escapeHtml(s.slice(last, m.index));
     const url = safeUrl(m[0]);
-    html += url ? `<a class="note-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${icon('i-link')}链接</a>` : escapeHtml(m[0]);
+    html += url ? `<a class="note-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">打开链接 ↗</a>` : escapeHtml(m[0]);
     last = m.index + m[0].length;
   }
   html += escapeHtml(s.slice(last));
@@ -793,18 +793,17 @@ function statusBtnHtml(p, { compact = false } = {}) {
   const mutedCls = isMutedStatus(st) ? 'is-muted' : '';
   const vars = meta ? `style="--st-c:${meta.color};--st-ink:${meta.ink};--st-soft:${meta.soft}"` : '';
   const text = meta ? (compact ? meta.short : meta.label) : '';
+  const dot = meta ? '<i class="st-dot" aria-hidden="true"></i>' : '';
   if (state.readonly) {
     return meta
-      ? `<span class="status-chip st-${st} ${mutedCls}" ${vars} title="看房状态：${escapeHtml(meta.label)}">${icon(meta.icon)}<span>${escapeHtml(
-          text
-        )}</span></span>`
+      ? `<span class="status-chip st-${st} ${mutedCls}" ${vars} title="看房状态：${escapeHtml(meta.label)}">${dot}<span>${escapeHtml(text)}</span></span>`
       : '';
   }
   const title = meta ? `看房状态：${meta.label}（点击切换状态）` : '点击选择看房进度标记';
   return `<button type="button" class="status-btn ${st ? `st-${st} has-label ${mutedCls}` : 'is-empty'}" ${vars} data-action="open-status-menu" data-id="${escapeHtml(
     p.id
   )}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}">${
-    meta ? `${icon(meta.icon)}<span class="status-label">${escapeHtml(text)}</span>` : '<span class="status-empty">标记 ▾</span>'
+    meta ? `${dot}<span class="status-label">${escapeHtml(text)}</span>` : '<span class="status-empty">标记 ▾</span>'
   }</button>`;
 }
 
@@ -812,13 +811,14 @@ function sourceBadgeHtml(p, { link = '', compact = false } = {}) {
   const meta = getHouseSourceMeta(p);
   if (!meta) return '';
   const vars = `--src-c:${meta.color};--src-ink:${meta.ink};--src-soft:${meta.soft}`;
-  const label = compact ? meta.short : meta.label;
   if (link) {
-    return `<a class="source-pill is-link" style="${vars}" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" title="打开${escapeHtml(
+    const linkText = compact ? meta.shortLink || `${meta.short}链接` : meta.linkLabel || `${meta.label}链接`;
+    return `<a class="source-pill is-link" style="${vars}" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" title="点击打开${escapeHtml(
       meta.label
-    )}原帖">${icon(meta.icon)}<span>${escapeHtml(label)}</span></a>`;
+    )}原帖"><span>${escapeHtml(linkText)} ↗</span></a>`;
   }
-  return `<span class="source-pill" style="${vars}" title="房源来源：${escapeHtml(meta.label)}">${icon(meta.icon)}<span>${escapeHtml(label)}</span></span>`;
+  const label = compact ? meta.short : meta.label;
+  return `<span class="source-pill" style="${vars}" title="房源来源：${escapeHtml(meta.label)}"><span>${escapeHtml(label)}</span></span>`;
 }
 
 function renderHouseSpecsHtml(p, { compact = false } = {}) {
@@ -896,7 +896,7 @@ function openStatusPopover(anchorEl, placeId) {
     ${STATUS_LIST.map((s) => {
       const active = cur === s.key;
       return `<button type="button" class="sp-item ${active ? 'active' : ''}" role="menuitem" data-status-pick="${s.key}" style="--st-c:${s.color};--st-ink:${s.ink};--st-soft:${s.soft}">
-        <span class="sp-icon">${icon(s.icon)}</span>
+        <span class="sp-dot" aria-hidden="true"></span>
         <span class="sp-texts">
           <span class="sp-title">${escapeHtml(s.label)}</span>
           <span class="sp-desc">${escapeHtml(s.desc)}</span>
@@ -934,7 +934,7 @@ function renderCommute(p) {
     }
     return state.readonly
       ? ''
-      : `<div class="pc-commute-pending">${icon('i-route')}暂无通勤数据
+      : `<div class="pc-commute-pending">暂无通勤数据
           <button class="card-link-btn push-right" data-action="recalc-commute" data-id="${escapeHtml(p.id)}">重新测算</button></div>`;
   }
 
@@ -1019,9 +1019,7 @@ function renderCard(p, i, ctx = {}) {
   const metaBits = [kindTagHtml];
   if (p.kind === 'area' && ctx.houseCount > 0) {
     metaBits.push(
-      `<button type="button" class="pc-inline-house-pill" data-action="jump-area-houses" data-id="${id}" title="查看该小区下的 ${ctx.houseCount} 套具体房源">${icon(
-        'i-house'
-      )}${ctx.houseCount} 套房源</button>`
+      `<button type="button" class="pc-inline-house-pill" data-action="jump-area-houses" data-id="${id}" title="查看该小区下的 ${ctx.houseCount} 套具体房源">${ctx.houseCount} 套房源</button>`
     );
   }
   if (p.kind === 'house' && ctx.parentArea) {
@@ -1029,7 +1027,7 @@ function renderCard(p, i, ctx = {}) {
   }
   const area = !isSpot ? formatArea(p.boundary?.areaSqm) : '';
   if (area) metaBits.push(`<span class="num">${area}</span>`);
-  if (conf === 'estimate') metaBits.push(`<span class="pc-estimate" title="未找到精确地块轮廓，图上为按面积估算的范围">${icon('i-dashed')}范围为估算</span>`);
+  if (conf === 'estimate') metaBits.push(`<span class="pc-estimate" title="未找到精确地块轮廓，图上虚线框仅为位置示意">虚线为示意范围</span>`);
   const toMe = distanceToMeHtml(p);
   if (toMe) metaBits.push(toMe);
   const link = safeUrl(p.link) || firstUrlIn(p.notes);
@@ -1058,7 +1056,7 @@ function renderCard(p, i, ctx = {}) {
           ${priceMain ? `<span class="pc-price">${priceMain}</span>` : ''}
         </div>
       </div>
-      ${priceNote ? `<div class="pc-price-note">${icon('💰')}${escapeHtml(priceNote)}</div>` : ''}
+      ${priceNote ? `<div class="pc-price-note">${escapeHtml(priceNote)}</div>` : ''}
       ${renderHouseSpecsHtml(p)}
       ${p.address ? `<div class="pc-meta pc-addr-row"><span class="pc-addr-text" title="${escapeHtml(p.address)}">${escapeHtml(p.address)}</span></div>` : ''}
       ${renderCommute(p)}
@@ -1070,13 +1068,13 @@ function renderCard(p, i, ctx = {}) {
             link
               ? srcMeta
                 ? sourceBadgeHtml(p, { link })
-                : `<a class="card-link-btn" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${icon('i-link')}房源帖</a>`
+                : `<a class="card-link-btn" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">房源链接 ↗</a>`
               : ''
           }
-          <a class="card-link-btn" href="${escapeHtml(navUrlFor(p))}" target="_blank" rel="noopener" title="用高德地图导航过去">${icon('i-navigate')}导航</a>
+          <a class="card-link-btn" href="${escapeHtml(navUrlFor(p))}" target="_blank" rel="noopener" title="用高德地图导航过去">导航 ↗</a>
           ${
             !state.readonly && p.kind === 'area'
-              ? `<button class="card-link-btn" data-action="add-house-here" data-id="${id}">${icon('i-plus')}记一套房</button>`
+              ? `<button class="card-link-btn" data-action="add-house-here" data-id="${id}">+ 记一套房</button>`
               : ''
           }
         </div>
@@ -1144,7 +1142,7 @@ function renderHouseRow(h, { area, houses, sharedPlace }) {
   const detail = open
     ? `<div class="hr-detail">
         ${specsFullHtml}
-        ${priceNote ? `<div class="pc-price-note">${icon('💰')}${escapeHtml(priceNote)}</div>` : ''}
+        ${priceNote ? `<div class="pc-price-note">${escapeHtml(priceNote)}</div>` : ''}
         ${notesHtml ? `<div class="pc-notes">${notesHtml}</div>` : ''}
         ${renderGallery(h, 8)}
         <div class="pc-footer">
@@ -1153,10 +1151,10 @@ function renderHouseRow(h, { area, houses, sharedPlace }) {
               link
                 ? getHouseSourceMeta(h)
                   ? sourceBadgeHtml(h, { link })
-                  : `<a class="card-link-btn" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${icon('i-link')}房源帖</a>`
+                  : `<a class="card-link-btn" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">房源链接 ↗</a>`
                 : sourceBadgeHtml(h)
             }
-            <a class="card-link-btn" href="${escapeHtml(navUrlFor(h))}" target="_blank" rel="noopener">${icon('i-navigate')}导航</a>
+            <a class="card-link-btn" href="${escapeHtml(navUrlFor(h))}" target="_blank" rel="noopener">导航 ↗</a>
           </div>
           ${ownerActionsHtml(id)}
         </div>
@@ -1176,7 +1174,7 @@ function renderHouseRow(h, { area, houses, sharedPlace }) {
         ${ownCommute}
         ${thumbs}
         <span class="hr-tail">
-          ${rowSrcBadge || (link && !open ? `<a class="card-link-btn" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" title="打开房源帖">原帖</a>` : '')}
+          ${rowSrcBadge || (link && !open ? `<a class="card-link-btn" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" title="打开房源链接">房源链接 ↗</a>` : '')}
           ${statusBtnHtml(h, { compact: true })}
           <span class="hr-chevron" aria-hidden="true">${open ? '▴' : '▾'}</span>
         </span>
@@ -1260,17 +1258,17 @@ function renderPeek() {
   el.innerHTML = `
     <div class="peek-card" data-action="peek-expand">
       <div class="peek-row1">
-        <span class="peek-kind">${icon(kindIcon)}</span>
+        ${isSpot ? `<span class="peek-kind">${icon(kindIcon)}</span>` : ''}
         <strong class="peek-title">${escapeHtml(s.title)}</strong>
-        ${s.houseCount ? `<span class="ac-badge">${icon('i-house')}${s.houseCount}套</span>` : ''}
-        ${s.status ? `<span class="peek-status">${icon(PLACE_STATUS[s.status].icon)}</span>` : ''}
+        ${s.houseCount ? `<span class="ac-badge">${s.houseCount}套</span>` : ''}
+        ${s.status ? `<span class="status-chip" style="--st-c:${PLACE_STATUS[s.status].color};--st-ink:${PLACE_STATUS[s.status].ink};--st-soft:${PLACE_STATUS[s.status].soft}"><i class="st-dot"></i>${escapeHtml(PLACE_STATUS[s.status].short)}</span>` : ''}
         ${s.price ? `<span class="peek-price num">${s.price}</span>` : ''}
         <button type="button" class="peek-close" data-action="peek-close" aria-label="取消选中">${icon('i-x')}</button>
       </div>
       ${commuteHtml || toMe ? `<div class="peek-row2">${commuteHtml}${toMe ? `<span class="peek-dist">${toMe}</span>` : ''}</div>` : ''}
       <div class="peek-row3">
         <div class="peek-thumbs">${thumbs || `<span class="peek-hint">上滑查看详情</span>`}</div>
-        <a class="btn btn-quiet btn-sm peek-nav" href="${escapeHtml(navUrlFor(s.place))}" target="_blank" rel="noopener">${icon('i-navigate')}导航</a>
+        <a class="btn btn-quiet btn-sm peek-nav" href="${escapeHtml(navUrlFor(s.place))}" target="_blank" rel="noopener">导航 ↗</a>
       </div>
     </div>`;
   el._images = s.images;
@@ -1320,7 +1318,7 @@ function renderClusterSection({ clusterId, title, area, houses }) {
       ? `<div class="ac-area-extra">
           ${areaPrice ? `<span class="ac-area-price">小区参考价 ${areaPrice}</span>` : ''}
           ${areaNotes ? `<span class="ac-area-notes">${areaNotes}</span>` : ''}
-          ${areaLink ? `<a class="card-link-btn" href="${escapeHtml(areaLink)}" target="_blank" rel="noopener noreferrer">${icon('i-link')}链接</a>` : ''}
+          ${areaLink ? `<a class="card-link-btn" href="${escapeHtml(areaLink)}" target="_blank" rel="noopener noreferrer">打开链接 ↗</a>` : ''}
           ${renderGallery(area, 3)}
         </div>`
       : '';
@@ -1337,23 +1335,20 @@ function renderClusterSection({ clusterId, title, area, houses }) {
   }" data-cluster-id="${cid}">
       <header class="area-cluster-head" data-action="focus-cluster" data-cluster-id="${cid}" title="点击在地图定位该小区">
         <div class="ac-title-wrap">
-          <span class="ac-lead">${icon('i-area')}</span>
           <strong class="ac-title">${escapeHtml(title)}</strong>
           ${area ? statusBtnHtml(area) : ''}
-          <span class="ac-badge">${icon('i-house')}${houses.length} 套</span>
+          <span class="ac-badge">${houses.length} 套</span>
           ${metaBits.length ? `<span class="ac-meta">${metaBits.join('<span class="pc-sep">·</span>')}</span>` : ''}
         </div>
         <div class="ac-actions">
           ${
             imgCount
-              ? `<button type="button" class="card-link-btn" data-action="cluster-gallery" data-cluster-id="${cid}" title="把组内所有房子的实拍合在一起看">${icon(
-                  '🖼️'
-                )}实拍 ${imgCount}</button>`
+              ? `<button type="button" class="card-link-btn" data-action="cluster-gallery" data-cluster-id="${cid}" title="把组内所有房子的实拍合在一起看">实拍 ${imgCount}张</button>`
               : ''
           }
           ${
             !state.readonly && area
-              ? `<button type="button" class="card-link-btn" data-action="add-house-here" data-id="${escapeHtml(area.id)}">${icon('i-plus')}记一套</button>`
+              ? `<button type="button" class="card-link-btn" data-action="add-house-here" data-id="${escapeHtml(area.id)}">+ 记一套</button>`
               : ''
           }
           ${area ? ownerActionsHtml(escapeHtml(area.id)) : ''}
@@ -1546,7 +1541,7 @@ function renderPlaceList() {
   if (excluded.length) {
     html += `<div class="excluded-fold ${state.showExcluded ? 'is-open' : ''}">
       <button type="button" class="excluded-toggle" data-action="toggle-excluded">
-        ${icon(PLACE_STATUS.no.icon)}已淘汰 / 已租出 ${excluded.length} 个<span class="excluded-caret">${
+        已淘汰 / 已租出 ${excluded.length} 个<span class="excluded-caret">${
       state.showExcluded ? '收起 ▴' : '展开查看 ▾'
     }</span>
       </button>
@@ -1684,7 +1679,7 @@ function toggleFeishuPanel(forceOpen = null) {
 function renderShareModalContent() {
   const area = $('shareStatusArea');
   area.innerHTML = `
-    <button id="btnBuildStaticNow" type="button" class="btn btn-primary btn-block">${icon('i-cloud-up')}推送最新标记到线上</button>
+    <button id="btnBuildStaticNow" type="button" class="btn btn-primary btn-block">推送最新标记到线上</button>
     <div id="staticBuildResult"></div>`;
 
   $('btnBuildStaticNow').onclick = async () => {
@@ -1706,7 +1701,7 @@ function renderShareModalContent() {
       resEl.innerHTML = `<div class="share-result is-err">${icon('i-alert')}<span>${escapeHtml(err.message)}</span></div>`;
     } finally {
       btn.disabled = false;
-      btn.innerHTML = `${icon('i-cloud-up')}推送最新标记到线上`;
+      btn.textContent = '推送最新标记到线上';
     }
   };
 }
@@ -1870,7 +1865,7 @@ async function performSearch(keyword, autoFocusFirst = false) {
             </div>
             <div class="search-item-addr">${escapeHtml([p.district, p.address].filter(Boolean).join(' · '))}</div>
           </div>
-          <button class="btn btn-quiet btn-xs add-to-map-btn" data-action="add" data-idx="${idx}">${icon('i-plus')}标到地图</button>
+          <button class="btn btn-quiet btn-xs add-to-map-btn" data-action="add" data-idx="${idx}">+ 标到地图</button>
         </div>`
         )
         .join('');
@@ -1929,18 +1924,18 @@ function ensureHouseSourceSelectorRendered() {
     wrap.innerHTML = HOUSE_SOURCE_LIST.map(
       (s) => `
       <button type="button" class="spot-cat-chip" data-src="${s.key}" style="--cat:${s.color};--cat-ink:${s.ink};--cat-soft:${s.soft}">
-        ${icon(s.icon)}<span>${escapeHtml(s.label)}</span>
+        <span>${escapeHtml(s.label)}</span>
       </button>`
     ).join('');
   }
   const presetWrap = $('smartSourcePreset');
   if (presetWrap && presetWrap.childElementCount === 0) {
     presetWrap.innerHTML = [
-      `<button type="button" class="spot-cat-chip active" data-preset-src="">✨ 自动识别</button>`,
+      `<button type="button" class="spot-cat-chip active" data-preset-src="">自动识别</button>`,
       ...HOUSE_SOURCE_LIST.slice(0, 5).map(
         (s) => `
         <button type="button" class="spot-cat-chip" data-preset-src="${s.key}" style="--cat:${s.color};--cat-ink:${s.ink};--cat-soft:${s.soft}">
-          ${icon(s.icon)}<span>${escapeHtml(s.label)}</span>
+          <span>${escapeHtml(s.label)}</span>
         </button>`
       )
     ].join('');
@@ -1961,7 +1956,7 @@ function ensureModalStatusSelectorRendered() {
   wrap.innerHTML = STATUS_LIST.map(
     (s) => `
     <button type="button" class="spot-cat-chip" data-st="${s.key}" title="${escapeHtml(s.desc)}" style="--cat:${s.color};--cat-ink:${s.ink};--cat-soft:${s.soft}">
-      ${icon(s.icon)}<span>${escapeHtml(s.label)}</span>
+      <i class="st-dot" aria-hidden="true"></i><span>${escapeHtml(s.label)}</span>
     </button>`
   ).join('');
 }
@@ -2425,8 +2420,8 @@ function showMetroStationCard(station) {
       <button class="modal-close" id="btnCloseStationPopup" aria-label="关闭">${icon('i-x')}</button>
     </div>
     <div class="station-card-actions">
-      <button class="btn btn-primary btn-sm" id="btnStationCircle">${icon('i-range')}画 500m / 800m 步行圈</button>
-      ${!state.readonly ? `<button class="btn btn-quiet btn-sm" id="btnStationSave">${icon('i-plus')}标为重要地点</button>` : ''}
+      <button class="btn btn-primary btn-sm" id="btnStationCircle">画 500m / 800m 步行圈</button>
+      ${!state.readonly ? `<button class="btn btn-quiet btn-sm" id="btnStationSave">+ 标为重要地点</button>` : ''}
     </div>`;
   popup.classList.remove('hidden');
 

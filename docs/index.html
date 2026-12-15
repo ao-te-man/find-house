@@ -33,18 +33,12 @@
 
           <div class="header-right-cluster">
             <div class="header-actions owner-only">
-              <button id="btnShare" class="btn btn-quiet btn-sm" title="一键把最新标记同步更新到线上只读网址">
-                <span class="i" aria-hidden="true">🚀</span><span>同步到线上</span>
-              </button>
-              <button id="btnExportImport" class="icon-btn" title="备份导出 / 恢复数据" aria-label="备份与恢复">
-                <span class="i" aria-hidden="true">💾</span>
-              </button>
-              <button id="btnSettings" class="icon-btn" title="高德 Key 与飞书链接设置" aria-label="设置">
-                <span class="i" aria-hidden="true">⚙️</span>
-              </button>
+              <button id="btnShare" class="btn btn-quiet btn-sm" title="一键把最新标记同步更新到线上只读网址">同步到线上</button>
+              <button id="btnExportImport" class="btn btn-ghost btn-sm" title="备份导出 / 恢复数据">备份</button>
+              <button id="btnSettings" class="btn btn-ghost btn-sm" title="高德 Key 与飞书链接设置">设置</button>
             </div>
 
-            <div class="readonly-badge visitor-only"><span class="i" aria-hidden="true">👀</span>只读浏览</div>
+            <div class="readonly-badge visitor-only">只读模式</div>
           </div>
         </header>
 
@@ -58,9 +52,7 @@
             </span>
           </button>
           <div class="company-btns">
-            <button id="btnCircleCompany" class="btn btn-ghost btn-xs" title="看看离公司 3 公里 / 5 公里范围有多大">
-              <span class="i" aria-hidden="true">⭕</span>3/5km 圈
-            </button>
+            <button id="btnCircleCompany" class="btn btn-ghost btn-xs" title="在地图上画出离公司 3 公里 / 5 公里参考圈">3 / 5km 圈</button>
             <button id="btnChangeCompany" class="btn btn-ghost btn-xs owner-only" title="更换工作楼栋位置">修改</button>
           </div>
         </section>
@@ -77,10 +69,10 @@
               </button>
             </label>
             <button id="btnSmartImport" type="button" class="btn btn-outline pick-map-btn" title="粘贴小红书链接/口令或司内租房群消息，自动识别房源位置、租金与图片">
-              <span class="i" aria-hidden="true">📋</span><span>识别房源</span>
+              <span>识别房源</span>
             </button>
             <button id="btnPickOnMap" class="btn btn-outline pick-map-btn" title="直接在地图上点一下添加标记">
-              <span class="i" aria-hidden="true">📍</span><span>地图点选</span>
+              <span>地图点选</span>
             </button>
           </div>
           <div id="searchResultsDropdown" class="search-dropdown hidden" role="listbox"></div>
@@ -90,9 +82,9 @@
         <div class="list-header">
           <div class="seg filter-pills" id="kindFilterBar">
             <button class="seg-btn filter-pill active" data-kind="all">全部 <span class="count" id="countAll">0</span></button>
-            <button class="seg-btn filter-pill" data-kind="area"><span class="i" aria-hidden="true">🏘️</span>找房区域 <span class="count" id="countArea">0</span></button>
-            <button class="seg-btn filter-pill" data-kind="house"><span class="i" aria-hidden="true">🏠</span>具体房子 <span class="count" id="countHouse">0</span></button>
-            <button class="seg-btn filter-pill" data-kind="spot"><span class="i" aria-hidden="true">⭐</span>重要地点 <span class="count" id="countSpot">0</span></button>
+            <button class="seg-btn filter-pill" data-kind="area">找房区域 <span class="count" id="countArea">0</span></button>
+            <button class="seg-btn filter-pill" data-kind="house">具体房子 <span class="count" id="countHouse">0</span></button>
+            <button class="seg-btn filter-pill" data-kind="spot">重要地点 <span class="count" id="countSpot">0</span></button>
           </div>
           <div id="spotSubFilterBar" class="spot-subfilter hidden" aria-label="重要地点细分筛选"></div>
           <div id="sortRow" class="sort-row"></div>
@@ -141,8 +133,8 @@
           </div>
         </div>
         <div class="map-top-row">
-          <button type="button" id="btnStyleToggle" class="glass-pill style-toggle-btn" title="切换底图" aria-label="切换底图">
-            <span class="i" aria-hidden="true">🗺️</span>
+          <button type="button" id="btnStyleToggle" class="glass-pill style-toggle-btn" title="展开/收起底图样式（极简 / 楼栋 / 卫星）" aria-label="切换底图">
+            <span>底图 ▾</span>
           </button>
           <label class="glass-pill metro-toggle" title="显示 / 隐藏深圳地铁线">
             <span class="i" aria-hidden="true">🚇</span><span>地铁</span>
@@ -150,25 +142,29 @@
             <span class="switch" aria-hidden="true"></span>
           </label>
           <button id="btnToggleFeishuTop" class="glass-pill feishu-toggle-btn" title="在屏幕右侧展开/收起找房飞书文档">
-            <span class="i" aria-hidden="true">📄</span><span>飞书文档</span>
+            <span>飞书文档</span>
           </button>
         </div>
       </div>
 
-      <!-- 右下角：视角按钮列 -->
+      <!-- 右下角：视角与定位按钮列（直白文字，告别猜图标） -->
       <div class="map-side-controls glass">
-        <button id="btnToggle3D" class="map-ctrl-btn ctrl-3d-btn" title="切换 2D 平面 / 3D 倾斜立体楼栋视角（看楼高、楼间距与朝向采光）" aria-label="切换 2D 或 3D 视角">
-          <span id="btnToggle3DText" class="ctrl-3d-text">3D</span>
-        </button>
-        <button id="btnRotate3D" class="map-ctrl-btn hidden" title="顺时针旋转 45° 环绕看楼栋朝向（也可按住鼠标右键或 Ctrl 拖动自由旋转）" aria-label="旋转 3D 视角">
-          <span class="i is-sym" aria-hidden="true">↻</span>
-        </button>
         <button id="btnCompass" class="map-ctrl-btn hidden" title="当前北方朝向（点击回正北：上北下南）" aria-label="回正北">
           <span id="compassNeedle" class="compass-needle" aria-hidden="true"><i class="cn-n"></i><i class="cn-s"></i></span>
+          <span class="ctrl-btn-label">正北</span>
         </button>
-        <button id="btnLocateMe" class="map-ctrl-btn" title="显示我的位置" aria-label="我的位置"><span class="i" aria-hidden="true">📍</span></button>
-        <button id="btnResetView" class="map-ctrl-btn" title="回到默认视角" aria-label="默认视角"><span class="i" aria-hidden="true">🎯</span></button>
-        <button id="btnSaveCurrentView" class="map-ctrl-btn owner-only" title="把当前画面保存为每次打开的默认视角" aria-label="设为默认视角"><span class="i" aria-hidden="true">📌</span></button>
+        <button id="btnRotate3D" class="map-ctrl-btn hidden" title="顺时针旋转 45° 环绕看楼栋朝向（也可按住鼠标右键或 Ctrl 拖动自由旋转）" aria-label="旋转 45 度">
+          <span class="ctrl-btn-label">↻ 45°</span>
+        </button>
+        <button id="btnLocateMe" class="map-ctrl-btn" title="定位到我当前所在位置">
+          <span class="ctrl-btn-label">定位</span>
+        </button>
+        <button id="btnResetView" class="map-ctrl-btn" title="回到初始默认地图范围">
+          <span class="ctrl-btn-label">默认视角</span>
+        </button>
+        <button id="btnSaveCurrentView" class="map-ctrl-btn owner-only" title="把当前地图缩放和中心保存为每次打开时的默认画面">
+          <span class="ctrl-btn-label">设为默认</span>
+        </button>
       </div>
 
       <!-- 路线 / 范围圈清理条 -->
@@ -278,7 +274,7 @@
         <div class="form-group spot-cat-group hidden" id="houseSourceGroup">
           <div class="form-label-row">
             <label>房源来源 <em>选填 · 点已选项可取消</em></label>
-            <button type="button" id="btnModalPasteParse" class="inline-magic-btn" title="粘贴小红书链接/口令或群招租消息，自动填好租金、链接、备注和图片">✨ 粘贴文案自动填表</button>
+            <button type="button" id="btnModalPasteParse" class="inline-magic-btn" title="粘贴小红书链接/口令或群招租消息，自动填好租金、链接、备注和图片">粘贴文案自动填表</button>
           </div>
           <div class="spot-cat-selector" id="houseSourceSelector"></div>
         </div>
@@ -383,7 +379,7 @@
         <div id="shareStatusArea" class="share-status-area"></div>
       </div>
       <div class="modal-footer between">
-        <a href="./?readonly=1" target="_blank" class="btn btn-ghost btn-sm"><span class="i" aria-hidden="true">👀</span>本机预览只读效果</a>
+        <a href="./?readonly=1" target="_blank" class="btn btn-ghost btn-sm">本机预览只读效果 ↗</a>
         <button type="button" class="btn btn-quiet" data-close="shareModal">关闭</button>
       </div>
     </div>
@@ -489,7 +485,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-quiet" data-close="smartImportModal">取消</button>
-        <button type="button" id="btnRunSmartImport" class="btn btn-primary">✨ 自动识别并定位</button>
+        <button type="button" id="btnRunSmartImport" class="btn btn-primary">自动识别并定位</button>
       </div>
     </div>
   </dialog>

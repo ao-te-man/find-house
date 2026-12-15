@@ -75,12 +75,66 @@ export function getSpotCategoryMeta(item = {}) {
 }
 
 export const HOUSE_SOURCES = {
-  xhs: { key: 'xhs', label: '小红书', short: '小红书', icon: 'i-xhs', color: '#FF2442', ink: '#D91833', soft: '#FFF0F2' },
-  internal: { key: 'internal', label: '司内租房群', short: '司内', icon: 'i-internal', color: '#2563EB', ink: '#1D4ED8', soft: '#EFF6FF' },
-  douban: { key: 'douban', label: '豆瓣/闲鱼', short: '豆瓣', icon: 'i-douban', color: '#16A34A', ink: '#15803D', soft: '#DCFCE7' },
-  direct: { key: 'direct', label: '公寓/房东直租', short: '直租', icon: 'i-direct', color: '#7C3AED', ink: '#6D28D9', soft: '#F3E8FF' },
-  agent: { key: 'agent', label: '中介/贝壳', short: '中介', icon: 'i-agent', color: '#D97706', ink: '#B45309', soft: '#FEF3C7' },
-  walkin: { key: 'walkin', label: '实地扫街', short: '扫街', icon: 'i-walkin', color: '#52525B', ink: '#3F3F46', soft: '#F4F4F5' }
+  xhs: {
+    key: 'xhs',
+    label: '小红书',
+    short: '小红书',
+    linkLabel: '小红书链接',
+    shortLink: '小红书链接',
+    color: '#FF2442',
+    ink: '#D91833',
+    soft: '#FFF0F2'
+  },
+  internal: {
+    key: 'internal',
+    label: '司内租房群',
+    short: '司内群',
+    linkLabel: '司内帖链接',
+    shortLink: '司内链接',
+    color: '#2563EB',
+    ink: '#1D4ED8',
+    soft: '#EFF6FF'
+  },
+  douban: {
+    key: 'douban',
+    label: '豆瓣/闲鱼',
+    short: '豆瓣/闲鱼',
+    linkLabel: '豆瓣/闲鱼链接',
+    shortLink: '豆瓣链接',
+    color: '#16A34A',
+    ink: '#15803D',
+    soft: '#DCFCE7'
+  },
+  direct: {
+    key: 'direct',
+    label: '公寓/房东直租',
+    short: '直租',
+    linkLabel: '直租链接',
+    shortLink: '直租链接',
+    color: '#7C3AED',
+    ink: '#6D28D9',
+    soft: '#F3E8FF'
+  },
+  agent: {
+    key: 'agent',
+    label: '中介/贝壳',
+    short: '中介/贝壳',
+    linkLabel: '中介/贝壳链接',
+    shortLink: '中介链接',
+    color: '#D97706',
+    ink: '#B45309',
+    soft: '#FEF3C7'
+  },
+  walkin: {
+    key: 'walkin',
+    label: '实地扫街',
+    short: '实地扫街',
+    linkLabel: '房源链接',
+    shortLink: '房源链接',
+    color: '#52525B',
+    ink: '#3F3F46',
+    soft: '#F4F4F5'
+  }
 };
 
 export const HOUSE_SOURCE_LIST = Object.values(HOUSE_SOURCES);
@@ -1529,11 +1583,9 @@ export class RentMapEngine {
     const miniText = pick ? `${pick.min}′` : '';
 
     const houseBadge =
-      entry.houseCount > 0
-        ? `<span class="halo-house-badge">${icon('i-house')}<span class="halo-house-num">${entry.houseCount}</span></span>`
-        : '';
-    const stMeta = entry.status ? PLACE_STATUS[entry.status] : null;
-    const statusGlyph = stMeta ? `<span class="hl-status" title="看房状态：${escapeHtml(stMeta.label)}">${icon(stMeta.icon)}</span>` : '';
+      entry.houseCount > 0 ? `<span class="halo-house-badge"><span class="halo-house-num">${entry.houseCount}套</span></span>` : '';
+    const statusGlyph =
+      entry.status === 'like' ? `<span class="hl-status" title="看房状态：心动备选">${icon(PLACE_STATUS.like.icon)}</span>` : '';
 
     const el = document.createElement('div');
     el.className = `halo-map-label kind-${entry.visualKind} ${hasPoly ? 'pos-n' : 'is-point-only'}${muted ? ' st-no' : ''}${

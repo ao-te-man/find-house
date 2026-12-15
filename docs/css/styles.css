@@ -1191,9 +1191,23 @@ body.is-resizing {
   flex-shrink: 0;
 }
 
-.status-btn .i,
-.status-chip .i {
-  font-size: 12px;
+.status-btn .st-dot,
+.status-chip .st-dot,
+.spot-cat-chip .st-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--st-c, var(--cat, currentColor));
+  flex-shrink: 0;
+}
+
+.sp-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--st-c);
+  flex-shrink: 0;
+  margin-left: 2px;
 }
 
 .status-btn.has-label,
@@ -2607,8 +2621,8 @@ body.is-resizing {
 
 .style-toggle-btn {
   display: none;
-  width: 34px;
-  padding: 0;
+  padding: 0 11px;
+  font-weight: 600;
   justify-content: center;
 }
 
@@ -2699,13 +2713,22 @@ body.is-resizing {
 }
 
 .map-ctrl-btn {
-  width: 38px;
-  height: 38px;
+  min-width: 56px;
+  height: 34px;
+  padding: 0 10px;
+  gap: 5px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: var(--ink-1);
+  white-space: nowrap;
   transition: background var(--d-fast);
+}
+
+.ctrl-btn-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .map-ctrl-btn + .map-ctrl-btn {
@@ -4670,15 +4693,15 @@ body:not(.is-readonly) .visitor-only {
     display: none !important;
   }
 
-  .header-actions .btn span:not(.i),
-  .pick-map-btn span:not(.i) {
-    display: none;
+  .header-actions .btn {
+    height: 30px;
+    padding: 0 9px;
+    font-size: 12px;
   }
 
-  .header-actions .btn,
   .pick-map-btn {
-    width: 40px;
-    padding: 0;
+    padding: 0 10px;
+    font-size: 12px;
   }
 
   .map-top-controls {
@@ -4703,8 +4726,8 @@ body:not(.is-readonly) .visitor-only {
     padding: 0 10px;
   }
 
-  .map-top-row .feishu-toggle-btn span:not(.i) {
-    display: none;
+  .map-top-row .feishu-toggle-btn {
+    padding: 0 10px;
   }
 
   .map-side-controls {
@@ -4721,8 +4744,8 @@ body:not(.is-readonly) .visitor-only {
   }
 
   .map-ctrl-btn {
-    width: 42px;
-    height: 42px;
+    height: 36px;
+    padding: 0 11px;
   }
 
   .floating-overlay-bar,
