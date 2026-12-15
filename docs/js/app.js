@@ -8,7 +8,7 @@ import {
   searchRealPlaces,
   calculateRealCommute,
   fetchPlaceBoundary
-} from './api.js';
+} from './api.js?v=20261215c';
 import {
   RentMapEngine,
   PLACE_KINDS,
@@ -64,7 +64,7 @@ import {
   groupStatus,
   livePriced,
   commonTitlePrefix
-} from './map-engine.js';
+} from './map-engine.js?v=20261215c';
 
 const DEFAULT_CENTER = [113.888, 22.57];
 const DEFAULT_ZOOM = 12.5;
@@ -1113,6 +1113,7 @@ function renderCard(p, i, ctx = {}) {
       ${renderGallery(p)}
       <div class="pc-footer">
         <div class="pc-footer-group">
+          <button type="button" class="card-link-btn" data-action="locate-on-map" data-id="${id}" title="在地图上定位">📍 地图</button>
           ${
             link
               ? srcMeta
@@ -1205,6 +1206,7 @@ function renderHouseRow(h, { area, houses, sharedPlace }) {
         ${renderGallery(h, 8)}
         <div class="pc-footer">
           <div class="pc-footer-group">
+            <button type="button" class="card-link-btn" data-action="locate-on-map" data-id="${id}" title="在地图上定位">📍 地图</button>
             ${
               link
                 ? getHouseSourceMeta(h)
@@ -1408,6 +1410,7 @@ function renderClusterSection({ clusterId, title, area, houses }) {
           ${metaBits.length ? `<span class="ac-meta">${metaBits.join('<span class="pc-sep">·</span>')}</span>` : ''}
         </div>
         <div class="ac-actions">
+          <button type="button" class="card-link-btn" data-action="locate-cluster-on-map" data-cluster-id="${cid}" title="在地图定位该小区">📍 地图</button>
           ${
             imgCount
               ? `<button type="button" class="card-link-btn" data-action="cluster-gallery" data-cluster-id="${cid}" title="把组内所有房子的实拍合在一起看">实拍 ${imgCount}张</button>`
@@ -1972,6 +1975,7 @@ function jumpToTimelineStop(placeId) {
   renderSpotSubFilter();
   renderPlaceList();
   refreshMap();
+  if (mqMobile.matches && state.sheet === 'peek') setSheet('half');
   selectPlace(placeId, { pan: true, from: 'row' });
   setTimeout(() => {
     const el = document.querySelector(`.tl-stop-card[data-place-id="${CSS.escape(placeId)}"]`);
@@ -2001,6 +2005,7 @@ function jumpToHouseInList(placeId) {
   renderSpotSubFilter();
   renderPlaceList();
   refreshMap();
+  if (mqMobile.matches && state.sheet === 'peek') setSheet('half');
   selectPlace(placeId, { pan: true, from: 'row' });
   setTimeout(() => {
     const el = document.querySelector(`[data-place-id="${CSS.escape(placeId)}"]`);
@@ -2145,7 +2150,7 @@ function clearSelection() {
   mapEngine?.setSelection(null, null);
 }
 
-function selectCluster(clusterId, primary, { from = 'list' } = {}) {
+function selectCluster(clusterId, primary, { from = 'list', collapseSheet = false } = {}) {
   if (!primary) return;
   const members = groupMemberIds(primary.id);
   members.add(clusterId);
@@ -2159,8 +2164,11 @@ function selectCluster(clusterId, primary, { from = 'list' } = {}) {
   updateSelectionUI();
   mapEngine?.setSelection(primary.id, clusterId);
 
-  // 手机：从地图点选时抽屉保持原档位（最低档会显示速览），从列表点选时收到最低档露出地图
-  if (mqMobile.matches) setSheet(from === 'map' ? (state.sheet === 'full' ? 'half' : state.sheet) : 'peek');
+  // 手机：在抽屉列表内浏览点卡片/小区头时不再强行把抽屉拍回底部；仅点「📍地图」或从地图点选时才调抽屉档位
+  if (mqMobile.matches) {
+    if (from === 'map') setSheet(state.sheet === 'full' ? 'half' : state.sheet);
+    else if (collapseSheet) setSheet('peek');
+  }
   mapEngine?.reveal({ id: clusterId, lng: primary.lng, lat: primary.lat }, { allowZoom: from !== 'map' });
 
   const clusterEl = document.querySelector(`.area-cluster[data-cluster-id="${CSS.escape(clusterId)}"]`);
@@ -2172,7 +2180,7 @@ function selectCluster(clusterId, primary, { from = 'list' } = {}) {
   }
 }
 
-function selectPlace(id, { pan = true, from = 'list' } = {}) {
+function selectPlace(id, { pan = true, from = 'list', collapseSheet = false } = {}) {
   const p = findPlace(id);
   if (!p) return;
   const changed = state.selectedId !== id || state.selectedClusterId !== null;
@@ -2191,7 +2199,10 @@ function selectPlace(id, { pan = true, from = 'list' } = {}) {
   updateSelectionUI();
   mapEngine?.setSelection(id, null);
 
-  if (mqMobile.matches && from !== 'row') setSheet(from === 'map' ? (state.sheet === 'full' ? 'half' : state.sheet) : 'peek');
+  if (mqMobile.matches && from !== 'row') {
+    if (from === 'map') setSheet(state.sheet === 'full' ? 'half' : state.sheet);
+    else if (collapseSheet) setSheet('peek');
+  }
   if (pan) mapEngine?.reveal({ id, lng: p.lng, lat: p.lat }, { allowZoom: from !== 'map' });
 
   const card = document.querySelector(`[data-place-id="${CSS.escape(id)}"]`);
@@ -4584,14 +4595,21 @@ function bindEvents() {
         renderPlaceList();
         return;
       }
-      if (action === 'focus-cluster') {
+      if (action === 'focus-cluster' || action === 'locate-cluster-on-map') {
         const cid = actionEl.dataset.clusterId;
         if (!cid) return;
+        // 手机端直接点小区标题栏 = 折叠/展开该小区房源列表；点「📍地图」才收起抽屉定位地图
+        if (mqMobile.matches && action === 'focus-cluster') {
+          if (state.collapsedClusters.has(cid)) state.collapsedClusters.delete(cid);
+          else state.collapsedClusters.add(cid);
+          renderPlaceList();
+          return;
+        }
         const { areas, orphanClusters } = groupCommunityPlaces(state.store.places);
         const matchedArea = areas.find((a) => `cluster_${a.id}` === cid);
         const matchedOrphan = orphanClusters.find((g) => g.length > 1 && `cluster_h_${g[0].id}` === cid)?.[0];
         const primary = matchedArea || matchedOrphan;
-        if (primary) selectCluster(cid, primary);
+        if (primary) selectCluster(cid, primary, { collapseSheet: action === 'locate-cluster-on-map' });
         return;
       }
       if (action === 'toggle-excluded') {

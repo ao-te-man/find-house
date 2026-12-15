@@ -1,4 +1,4 @@
-import { fetchMetroCache, saveMetroCache } from './api.js';
+import { fetchMetroCache, saveMetroCache } from './api.js?v=20261215c';
 
 // ==================== 基础常量 ====================
 export const SZ_METRO_LINES = [

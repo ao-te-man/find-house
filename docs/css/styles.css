@@ -1773,6 +1773,9 @@ body.is-resizing {
   line-height: 1;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   background: var(--canvas-2);
   color: var(--ink-2);
   box-shadow: inset 0 0 0 0.5px rgba(17, 17, 26, 0.07);
@@ -3268,7 +3271,7 @@ button.tl-time-badge:hover {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 
 .pc-thumb {
@@ -3316,6 +3319,7 @@ button.tl-time-badge:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 6px;
   padding-top: 8px;
   border-top: 0.5px solid var(--hairline);
@@ -3325,7 +3329,8 @@ button.tl-time-badge:hover {
 .pc-footer-group {
   display: flex;
   align-items: center;
-  gap: 2px;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .card-link-btn {
@@ -5581,8 +5586,18 @@ body:not(.is-readonly) .visitor-only {
   }
 
   .place-list {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-x: hidden;
     padding: 4px 12px calc(28px + env(safe-area-inset-bottom));
+  }
+
+  .sidebar,
+  .area-cluster,
+  .place-card,
+  .house-row,
+  .tl-stop-card {
+    min-width: 0;
+    max-width: 100%;
   }
 
   .sidebar-resizer,
@@ -5934,14 +5949,164 @@ body:not(.is-readonly) .visitor-only {
     display: none;
   }
 
-  /* 房源行：价格列略窄 */
-  .hr-price {
-    min-width: 70px;
+  /* —— 手机端「全部 / 具体房子」小区分组与房源行：彻底改为上下双行移动端卡片布局，零横向滑动 —— */
+  .area-cluster {
+    padding: 11px 10px 9px;
+    gap: 8px;
   }
 
-  .hr-specs,
+  .area-cluster-head {
+    align-items: flex-start;
+    gap: 6px 8px;
+  }
+
+  .ac-actions {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .ac-area-notes {
+    min-width: 0;
+    flex-basis: 100%;
+  }
+
+  .pc-top {
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+
+  .pc-head {
+    flex: 1 1 180px;
+  }
+
+  .pc-top-right {
+    margin-left: auto;
+  }
+
+  .pc-commute {
+    grid-template-columns: 1fr 1fr 1.32fr;
+  }
+
+  .cm-seg {
+    padding: 6px 7px;
+  }
+
+  .cm-value {
+    font-size: 15.5px;
+  }
+
+  .pc-thumb {
+    width: 50px;
+    height: 50px;
+  }
+
+  .hr-main {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 7px;
+    padding: 9px 6px 6px 8px;
+  }
+
+  .hr-price {
+    order: 1;
+    min-width: 0;
+    margin-right: auto;
+    font-size: 15px;
+  }
+
+  .hr-own-commute {
+    order: 2;
+  }
+
+  .hr-thumbs {
+    order: 3;
+    gap: 3px;
+  }
+
+  .hr-thumb {
+    width: 25px;
+    height: 25px;
+    border-radius: 6px;
+  }
+
+  .hr-tail {
+    order: 4;
+    gap: 3px;
+  }
+
+  .hr-tail .source-pill {
+    padding: 0 6px;
+    font-size: 11px;
+    height: 21px;
+  }
+
+  .place-card {
+    padding: 12px 12px 10px 14px;
+    gap: 8px;
+  }
+
+  .place-card .pc-notes {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .place-card.selected .pc-notes {
+    display: block;
+    -webkit-line-clamp: unset;
+  }
+
+  .hr-title {
+    order: 5;
+    flex: 0 0 100%;
+    width: 100%;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    line-height: 1.4;
+    font-size: 13.5px;
+    font-weight: 560;
+  }
+
+  .hr-specs {
+    margin: 0 8px 7px 8px;
+    gap: 4px;
+  }
+
   .hr-note {
-    margin-left: calc(8px + 70px + 10px);
+    margin: -1px 8px 8px 8px;
+    padding-left: 0;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    line-height: 1.45;
+  }
+
+  .hr-detail {
+    margin-left: 0;
+    padding: 2px 8px 10px 8px;
+  }
+
+  .viewing-badge {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .tl-rail {
+    padding-left: 13px;
+  }
+
+  .tl-stop-card {
+    padding: 12px 11px 10px;
+  }
+
+  .tl-stop-card::before {
+    left: -13.5px;
   }
 
   .hs-row-layout {
@@ -5950,16 +6115,6 @@ body:not(.is-readonly) .visitor-only {
 
   .hs-floor-combo {
     flex-wrap: wrap;
-  }
-
-  .hr-note,
-  .hr-detail {
-    margin-left: 0;
-    padding-left: 8px;
-  }
-
-  .hr-note {
-    margin: -6px 8px 7px 8px;
   }
 
   .sort-hint {
