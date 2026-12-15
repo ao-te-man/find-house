@@ -1611,6 +1611,7 @@ body.is-resizing {
 .house-row {
   border-bottom: 0.5px solid var(--hairline);
   border-radius: 10px;
+  cursor: pointer;
   transition: background var(--d-fast);
 }
 
@@ -2468,6 +2469,10 @@ button.tl-time-badge:hover {
   box-shadow: inset 0 0 0 0.5px var(--hairline-strong);
   white-space: pre-line;
   overflow-wrap: anywhere;
+}
+
+.tl-notes.is-foldable {
+  cursor: pointer;
 }
 
 .tl-note-danger {
@@ -6052,7 +6057,7 @@ body:not(.is-readonly) .visitor-only {
     overflow: hidden;
   }
 
-  .place-card.selected .pc-notes {
+  .place-card.selected:not(.is-notes-folded) .pc-notes {
     display: block;
     -webkit-line-clamp: unset;
   }

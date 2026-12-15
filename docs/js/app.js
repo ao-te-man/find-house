@@ -8,7 +8,7 @@ import {
   searchRealPlaces,
   calculateRealCommute,
   fetchPlaceBoundary
-} from './api.js?v=20261215c';
+} from './api.js?v=20261215d';
 import {
   RentMapEngine,
   PLACE_KINDS,
@@ -64,7 +64,7 @@ import {
   groupStatus,
   livePriced,
   commonTitlePrefix
-} from './map-engine.js?v=20261215c';
+} from './map-engine.js?v=20261215d';
 
 const DEFAULT_CENTER = [113.888, 22.57];
 const DEFAULT_ZOOM = 12.5;
@@ -1605,7 +1605,9 @@ function renderTimelineNotesHtml(h) {
   }
 
   return `<div class="tl-notes-wrap">
-    <div class="tl-notes">${linesHtml}${extraAlertsHtml}</div>
+    <div class="tl-notes ${needFold ? 'is-foldable' : ''}" ${
+      needFold ? `data-action="toggle-tl-note" data-id="${escapeHtml(h.id)}"` : ''
+    }>${linesHtml}${extraAlertsHtml}</div>
     ${
       needFold
         ? `<button type="button" class="tl-notes-toggle" data-action="toggle-tl-note" data-id="${escapeHtml(h.id)}">${
@@ -4633,6 +4635,7 @@ function bindEvents() {
         return;
       }
       if (action === 'toggle-tl-note') {
+        if (window.getSelection?.()?.toString().trim()) return;
         const nid = actionEl.dataset.id;
         if (!nid) return;
         if (state.expandedTlNotes.has(nid)) state.expandedTlNotes.delete(nid);
@@ -4778,8 +4781,31 @@ function bindEvents() {
       }
       return;
     }
+    // 整条 .house-row 任意区域（价格、标题、单间/面积/楼层/水电标签胶囊、备注摘要）点击均可直接展开/收起详情
+    const houseRow = e.target.closest('.house-row');
+    if (houseRow) {
+      if (window.getSelection?.()?.toString().trim()) return; // 划词复制文字时不误触收起
+      const rowId = houseRow.dataset.placeId;
+      if (rowId) {
+        if (state.openRows.has(rowId)) state.openRows.delete(rowId);
+        else state.openRows.add(rowId);
+        renderPlaceList();
+        selectPlace(rowId, { pan: true, from: 'row' });
+      }
+      return;
+    }
+
     const card = e.target.closest('[data-place-id]');
-    if (card) selectPlace(card.dataset.placeId, { pan: true, from: 'list' });
+    if (card) {
+      if (window.getSelection?.()?.toString().trim()) return;
+      const cid = card.dataset.placeId;
+      if (mqMobile.matches && card.classList.contains('place-card') && state.selectedId === cid && !state.selectedClusterId) {
+        card.classList.toggle('is-notes-folded');
+        return;
+      }
+      card.classList.remove('is-notes-folded');
+      selectPlace(cid, { pan: true, from: 'list' });
+    }
   });
 
   listEl.addEventListener('keydown', (e) => {

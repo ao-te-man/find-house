@@ -1,6 +1,6 @@
 {
   "readonly": true,
-  "staticBuildAt": "2026-12-15T14:55:52.584Z",
+  "staticBuildAt": "2026-12-15T14:59:05.870Z",
   "settings": {
     "city": "深圳",
     "jsKey": "61498b187abc2d9b95a8a3adf034e7ca",
@@ -16,7 +16,7 @@
     "feishuDocUrl": "https://my.feishu.cn/docx/Ls88dzPstoD33Cx5H8kc1pMEnzc",
     "hideEliminated": false,
     "radarRadius": 500,
-    "sidebarWidth": "48vw"
+    "sidebarWidth": "1246.23828125px"
   },
   "company": {
     "id": "company_penguin_yunhai3",
