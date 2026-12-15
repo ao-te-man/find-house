@@ -3,7 +3,7 @@
 // - 其它域名（如 Cloudflare Pages）：直接读取 ./static-data/*.json 纯只读运行
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
-let IS_PURE_STATIC = !LOCAL_HOSTS.has(window.location.hostname);
+let IS_PURE_STATIC = typeof window !== 'undefined' ? !LOCAL_HOSTS.has(window.location.hostname) : false;
 
 export function isPureStatic() {
   return IS_PURE_STATIC;

@@ -226,6 +226,348 @@ export function normalizeHouseSpecs(raw) {
   return Object.keys(out).length > 0 ? out : null;
 }
 
+// ==================== 看房日程（Viewing Timeline）数据模型与转场冲突计算 ====================
+export function normalizeHouseViewing(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  let date = '';
+  const rawDate = String(raw.date || '').trim();
+  if (rawDate) {
+    const dm = rawDate.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+    if (dm) {
+      const y = Number(dm[1]);
+      const m = Number(dm[2]);
+      const d = Number(dm[3]);
+      const probe = new Date(y, m - 1, d);
+      if (y >= 2020 && y <= 2100 && probe.getFullYear() === y && probe.getMonth() === m - 1 && probe.getDate() === d) {
+        date = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      }
+    }
+  }
+
+  let time = '';
+  const rawTime = String(raw.time || '').trim();
+  if (rawTime) {
+    const tm = rawTime.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+    if (tm) {
+      const hh = Number(tm[1]);
+      const mm = Number(tm[2]);
+      if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+        time = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+      }
+    }
+  }
+
+  const note = String(raw.note || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 140);
+
+  if (!date && !time && !note && raw.scheduled !== true) return null;
+  const out = { date, time, note };
+  if (!date && !time && !note && raw.scheduled === true) out.scheduled = true;
+  return out;
+}
+
+export function localDateStr(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function parseTimeMinutes(timeStr = '') {
+  const m = String(timeStr || '').trim().match(/^(\d{2}):(\d{2})$/);
+  if (!m) return null;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+const WEEKDAY_NAMES = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+function parseLocalMidnight(dateStr = '') {
+  const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+
+export function formatViewingDateHeader(dateStr = '', todayStr = localDateStr()) {
+  const target = parseLocalMidnight(dateStr);
+  const today = parseLocalMidnight(todayStr) || new Date();
+  if (!target) {
+    return { date: '', diffDays: null, prefix: '', dateLabel: '待定日期', weekday: '', full: '待定日期 / 随时可看', short: '待定日期' };
+  }
+  const diffDays = Math.round((target.getTime() - today.getTime()) / 86400000);
+  const weekday = WEEKDAY_NAMES[target.getDay()] || '';
+  const sameYear = target.getFullYear() === today.getFullYear();
+  const mNum = target.getMonth() + 1;
+  const dNum = target.getDate();
+  const dateLabel = sameYear ? `${mNum}月${dNum}日` : `${target.getFullYear()}年${mNum}月${dNum}日`;
+  const slashDate = sameYear ? `${mNum}/${dNum}` : `${target.getFullYear()}/${mNum}/${dNum}`;
+
+  let prefix = '';
+  if (diffDays === 0) prefix = '今天';
+  else if (diffDays === 1) prefix = '明天';
+  else if (diffDays === 2) prefix = '后天';
+  else if (diffDays === -1) prefix = '昨天';
+
+  const full = prefix ? `${prefix} · ${dateLabel} ${weekday}` : `${dateLabel} ${weekday}`;
+  const short =
+    diffDays === 0
+      ? '今天'
+      : diffDays === 1
+      ? `明天(${weekday})`
+      : diffDays === 2
+      ? `后天(${weekday})`
+      : `${slashDate}(${weekday})`;
+
+  return { date: dateStr, diffDays, prefix, dateLabel, weekday, full, short };
+}
+
+export function formatViewingBadgeText(rawViewing, todayStr = localDateStr()) {
+  const v = normalizeHouseViewing(rawViewing);
+  if (!v) return '';
+  if (v.date) {
+    const hd = formatViewingDateHeader(v.date, todayStr);
+    return v.time ? `${hd.short} ${v.time}` : `${hd.short} · 待定钟点`;
+  }
+  if (v.time) return `待定日期 ${v.time}`;
+  return /自助|密码|随时/.test(v.note) ? '随时自助看房' : '待定日期';
+}
+
+export function isViewingArchived(place, todayStr = localDateStr()) {
+  if (!place || place.kind !== 'house') return false;
+  const v = normalizeHouseViewing(place.viewing);
+  if (!v) return false;
+  const st = placeStatus(place);
+  if (['seen', 'like', 'no', 'rented'].includes(st)) return true;
+  if (v.date && v.date < todayStr) return true;
+  return false;
+}
+
+function formatGapDuration(gapMin) {
+  if (!Number.isFinite(gapMin) || gapMin <= 0) return '0分钟';
+  if (gapMin < 60) return `${gapMin}分钟`;
+  const h = Math.floor(gapMin / 60);
+  const rem = gapMin % 60;
+  return rem > 0 ? `${h}小时${rem}分` : `${h}小时`;
+}
+
+export function computeViewingTransfer(stopA, stopB, houseToArea = null) {
+  if (!stopA || !stopB) return null;
+  const lngA = Number(stopA.lng);
+  const latA = Number(stopA.lat);
+  const lngB = Number(stopB.lng);
+  const latB = Number(stopB.lat);
+  if (!Number.isFinite(lngA) || !Number.isFinite(latA) || !Number.isFinite(lngB) || !Number.isFinite(latB)) {
+    return null;
+  }
+
+  const dist = distanceMeters(lngA, latA, lngB, latB);
+  const areaA = stopA.areaId || houseToArea?.get(stopA.id)?.id || '';
+  const areaB = stopB.areaId || houseToArea?.get(stopB.id)?.id || '';
+  const sameArea = Boolean((areaA && areaA === areaB) || dist < 130);
+
+  const vA = normalizeHouseViewing(stopA.viewing);
+  const vB = normalizeHouseViewing(stopB.viewing);
+  const tA = parseTimeMinutes(vA?.time);
+  const tB = parseTimeMinutes(vB?.time);
+  const bothTimed = tA != null && tB != null;
+  const gapMin = bothTimed ? Math.max(0, tB - tA) : null;
+
+  if (sameArea) {
+    let text = '🏢 同小区/同院换楼 · 约 2–3 分钟';
+    let tone = 'same';
+    if (bothTimed && gapMin < 15) {
+      text += ' · ⚡ 时间紧接，可顺连看';
+      tone = 'fast';
+    } else if (bothTimed && gapMin <= 20) {
+      text += ` · ⚡ 间隔 ${gapMin} 分钟紧接，可顺连看`;
+      tone = 'fast';
+    } else if (bothTimed && gapMin > 20) {
+      text += `（间隔 ${formatGapDuration(gapMin)}）`;
+    }
+    return { dist, sameArea: true, bothTimed, gapMin, conflict: '', tone, text };
+  }
+
+  const roadMeters = dist * 1.32;
+  const roadKm = (roadMeters / 1000).toFixed(1);
+  const ebMin = Math.max(4, Math.round(roadMeters / 290));
+  const bkMin = Math.max(5, Math.round(roadMeters / 215));
+  const txMin = Math.max(5, Math.round(roadMeters / 550 + 5));
+
+  if (bothTimed && gapMin === 0) {
+    return {
+      dist,
+      sameArea: false,
+      roadKm,
+      ebMin,
+      bkMin,
+      txMin,
+      bothTimed,
+      gapMin,
+      conflict: 'clash',
+      tone: 'danger',
+      text: `🚨 时间撞车：两场均约在 ${vA.time} 且不在同一小区！（相距约 ${roadKm}km，电驴~${ebMin}分）`
+    };
+  }
+
+  if (bothTimed && gapMin < 15 + ebMin + 5) {
+    const leftMin = Math.max(0, gapMin - 15);
+    return {
+      dist,
+      sameArea: false,
+      roadKm,
+      ebMin,
+      bkMin,
+      txMin,
+      bothTimed,
+      gapMin,
+      conflict: 'tight',
+      tone: 'warn',
+      text: `⚠️ 转场偏紧：间隔仅 ${gapMin} 分钟（扣掉看房15分只剩 ${leftMin} 分钟赶路，相距约 ${roadKm}km · 电驴~${ebMin}分）`
+    };
+  }
+
+  return {
+    dist,
+    sameArea: false,
+    roadKm,
+    ebMin,
+    bkMin,
+    txMin,
+    bothTimed,
+    gapMin,
+    conflict: '',
+    tone: 'normal',
+    text: `🛵 跨区转场约 ${roadKm}km（电驴~${ebMin}分 / 单车~${bkMin}分 / 打车~${txMin}分）`
+  };
+}
+
+export function buildViewingTimelineGroups(places = [], todayStr = localDateStr()) {
+  const grouping = groupCommunityPlaces(places);
+  const { houseToArea } = grouping;
+  const scheduled = (places || []).filter((p) => p && p.kind === 'house' && Boolean(normalizeHouseViewing(p.viewing)));
+
+  const active = [];
+  const archived = [];
+  for (const h of scheduled) {
+    if (isViewingArchived(h, todayStr)) archived.push(h);
+    else active.push(h);
+  }
+
+  const byDate = new Map();
+  const undatedItems = [];
+  let timedTotal = 0;
+  let untimedTotal = 0;
+
+  for (const h of active) {
+    const v = normalizeHouseViewing(h.viewing);
+    if (v.time) timedTotal += 1;
+    else untimedTotal += 1;
+    if (v.date) {
+      if (!byDate.has(v.date)) byDate.set(v.date, []);
+      byDate.get(v.date).push(h);
+    } else {
+      undatedItems.push(h);
+    }
+  }
+
+  undatedItems.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+  let conflictTotal = 0;
+  const datedGroups = [...byDate.keys()]
+    .sort()
+    .map((date) => {
+      const rawList = byDate.get(date) || [];
+      const timed = [];
+      const untimed = [];
+      for (const h of rawList) {
+        const v = normalizeHouseViewing(h.viewing);
+        if (v?.time) timed.push(h);
+        else untimed.push(h);
+      }
+      timed.sort((a, b) => {
+        const ta = parseTimeMinutes(normalizeHouseViewing(a.viewing)?.time) ?? 9999;
+        const tb = parseTimeMinutes(normalizeHouseViewing(b.viewing)?.time) ?? 9999;
+        return ta - tb || (a.createdAt || 0) - (b.createdAt || 0);
+      });
+      const timedAreaIds = new Set(timed.map((h) => h.areaId || houseToArea.get(h.id)?.id || '').filter(Boolean));
+      untimed.sort((a, b) => {
+        const aa = timedAreaIds.has(a.areaId || houseToArea.get(a.id)?.id || '') ? 0 : 1;
+        const ab = timedAreaIds.has(b.areaId || houseToArea.get(b.id)?.id || '') ? 0 : 1;
+        return aa - ab || (b.createdAt || 0) - (a.createdAt || 0);
+      });
+
+      const items = [...timed, ...untimed];
+      const transfers = items.map((item, idx) => (idx === 0 ? null : computeViewingTransfer(items[idx - 1], item, houseToArea)));
+      let dayConflicts = 0;
+      for (const tr of transfers) {
+        if (tr?.conflict) dayConflicts += 1;
+      }
+      conflictTotal += dayConflicts;
+
+      return {
+        date,
+        header: formatViewingDateHeader(date, todayStr),
+        items,
+        timed,
+        untimed,
+        transfers,
+        timedCount: timed.length,
+        untimedCount: untimed.length,
+        conflictCount: dayConflicts
+      };
+    });
+
+  archived.sort((a, b) => {
+    const va = normalizeHouseViewing(a.viewing);
+    const vb = normalizeHouseViewing(b.viewing);
+    if ((va?.date || '') !== (vb?.date || '')) return (vb?.date || '').localeCompare(va?.date || '');
+    const ta = parseTimeMinutes(va?.time) ?? -1;
+    const tb = parseTimeMinutes(vb?.time) ?? -1;
+    return tb - ta || (b.createdAt || 0) - (a.createdAt || 0);
+  });
+
+  return {
+    datedGroups,
+    undatedItems,
+    archivedItems: archived,
+    grouping,
+    houseToArea,
+    stats: {
+      totalScheduled: scheduled.length,
+      activeTotal: active.length,
+      timedTotal,
+      untimedTotal,
+      archivedTotal: archived.length,
+      conflictTotal
+    }
+  };
+}
+
+export const CIRCLED_NUMS = [
+  '①',
+  '②',
+  '③',
+  '④',
+  '⑤',
+  '⑥',
+  '⑦',
+  '⑧',
+  '⑨',
+  '⑩',
+  '⑪',
+  '⑫',
+  '⑬',
+  '⑭',
+  '⑮',
+  '⑯',
+  '⑰',
+  '⑱',
+  '⑲',
+  '⑳'
+];
+
+export function circledNumber(idx = 0) {
+  return CIRCLED_NUMS[idx] || `${idx + 1}`;
+}
+
 const COMPANY_COLOR = '#16161D';
 const MUTED_COLOR = '#64748B';
 const ACCENT = '#2F6BFF';
@@ -440,7 +782,7 @@ export function livePriced(list = []) {
   return alive.length ? alive : list;
 }
 
-const REDUCED_MOTION = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const REDUCED_MOTION = typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
 export function escapeHtml(str = '') {
   return String(str)
@@ -511,7 +853,9 @@ const EMOJI_ICONS = {
   'i-route': '🛣️',
   'i-lock': '🔒',
   'i-pin': '📍',
-  'i-dashed': '📐'
+  'i-dashed': '📐',
+  'i-calendar': '📅',
+  'i-clock': '🕒'
 };
 
 const SYM_ICONS = new Set(['i-x', 'i-external', 'i-chevron-left', 'i-chevron-right']);
@@ -904,6 +1248,7 @@ export class RentMapEngine {
 
     this.walkCircles = [];
     this.commuteOverlays = [];
+    this.viewingRouteOverlays = [];
     this.myLocationOverlays = [];
 
     this.searchMarkers = [];
@@ -919,7 +1264,7 @@ export class RentMapEngine {
     this.commuteMode = 'ebike';
     this.previewOverlay = null;
     this.previewTimer = 0;
-    this.canHover = window.matchMedia?.('(hover: hover)').matches ?? true;
+    this.canHover = typeof window !== 'undefined' ? (window.matchMedia?.('(hover: hover)').matches ?? true) : true;
     this.labelScale = 1;
     this.layoutTimer = null;
     this.breathRaf = 0;
@@ -1370,6 +1715,55 @@ export class RentMapEngine {
       };
     };
 
+    if (filterKind === 'timeline') {
+      const scheduledSet = new Set(
+        valid.filter((p) => p.kind === 'house' && Boolean(normalizeHouseViewing(p.viewing))).map((p) => p.id)
+      );
+      for (const a of areas) {
+        const allChildren = areaToHouses.get(a.id) || [];
+        const children = allChildren.filter((h) => scheduledSet.has(h.id));
+        if (children.length === 0) continue;
+        if (children.length === 1) {
+          const h = children[0];
+          entries.push({
+            id: h.id,
+            clusterId: null,
+            primary: h,
+            visualKind: 'house',
+            displayName: shortMapLabel(a.name || h.name, 14),
+            shortName: shortMapLabel(a.name || h.name, 6),
+            fullTitle: cleanDisplayTitle(a.name || h.name),
+            houseCount: 1,
+            memberIds: new Set([a.id, h.id]),
+            boundary: h.boundary || a.boundary || null,
+            commute: a.commute || h.commute || null,
+            ...this.entryExtras(a, children)
+          });
+        } else {
+          const cid = `cluster_${a.id}`;
+          entries.push({
+            id: cid,
+            clusterId: cid,
+            primary: children[0],
+            visualKind: 'house',
+            displayName: shortMapLabel(a.name, 14),
+            shortName: shortMapLabel(a.name, 6),
+            fullTitle: cleanDisplayTitle(a.name),
+            houseCount: children.length,
+            memberIds: new Set([a.id, ...children.map((h) => h.id)]),
+            boundary: a.boundary || children.find((h) => h.boundary)?.boundary || null,
+            commute: a.commute || children.find((h) => h.commute)?.commute || null,
+            ...this.entryExtras(a, children)
+          });
+        }
+      }
+      for (const grp of orphanClusters) {
+        const sub = grp.filter((h) => scheduledSet.has(h.id));
+        if (sub.length > 0) entries.push(orphanEntry(sub));
+      }
+      return entries;
+    }
+
     if (filterKind === 'all' || filterKind === 'area') {
       for (const a of areas) {
         const children = areaToHouses.get(a.id) || [];
@@ -1742,7 +2136,7 @@ export class RentMapEngine {
 
   // 悬停 160ms 后用已缓存的高德真实路线画一条极淡的预览线（零接口请求）
   showRoutePreview(id) {
-    if (!this.ready || this.commuteOverlays.length || this.hoverId !== id) return;
+    if (!this.ready || this.commuteOverlays.length || this.viewingRouteOverlays.length || this.hoverId !== id) return;
     const cm = this.findLayer(id)?.commute;
     const preferBike = this.commuteMode === 'bike';
     const path = preferBike ? cm?.cycling?.path || cm?.ebike?.path : cm?.ebike?.path || cm?.cycling?.path;
@@ -2302,6 +2696,121 @@ export class RentMapEngine {
     if (!this.map || this.commuteOverlays.length === 0) return;
     this.map.remove(this.commuteOverlays);
     this.commuteOverlays = [];
+  }
+
+  // ==================== 看房日程串联动线图层 ====================
+  drawViewingRoute(stops = [], { onStopClick } = {}) {
+    this.clearViewingRoute();
+    this.clearCommuteRoute();
+    this.clearRoutePreview();
+    if (!this.ready || !Array.isArray(stops) || stops.length === 0) return false;
+
+    const validStops = stops.filter(
+      (s) => s?.place && Number.isFinite(Number(s.place.lng)) && Number.isFinite(Number(s.place.lat))
+    );
+    if (validStops.length === 0) return false;
+
+    const add = (o) => this.viewingRouteOverlays.push(o);
+
+    // 1. 按看房先后顺序绘制跨点位连接折线（同小区换楼无需折线，跨小区画带方向箭头连线）
+    for (let i = 1; i < validStops.length; i++) {
+      const prev = validStops[i - 1];
+      const cur = validStops[i];
+      const p1 = [Number(prev.place.lng), Number(prev.place.lat)];
+      const p2 = [Number(cur.place.lng), Number(cur.place.lat)];
+      const dist = distanceMeters(p1[0], p1[1], p2[0], p2[1]);
+      if (dist < 45) continue;
+      const untimedLeg = !prev.time || !cur.time;
+      const strokeColor = cur.conflict === 'clash' ? '#E5484D' : cur.conflict === 'tight' ? '#D97706' : '#0E9F6E';
+      add(
+        new this.AMap.Polyline({
+          path: [p1, p2],
+          strokeColor: '#ffffff',
+          strokeWeight: 8,
+          strokeOpacity: 0.92,
+          lineJoin: 'round',
+          lineCap: 'round',
+          zIndex: 92,
+          bubble: true
+        })
+      );
+      add(
+        new this.AMap.Polyline({
+          path: [p1, p2],
+          strokeColor,
+          strokeWeight: 4.2,
+          strokeOpacity: untimedLeg ? 0.78 : 0.96,
+          strokeStyle: untimedLeg ? 'dashed' : 'solid',
+          strokeDasharray: [8, 6],
+          showDir: true,
+          lineJoin: 'round',
+          lineCap: 'round',
+          zIndex: 94,
+          bubble: true
+        })
+      );
+    }
+
+    // 2. 同坐标/同栋楼的多场看房自动堆叠进一张清爽编号气泡卡，彻底杜绝 ①②③ 重叠遮挡
+    const spotBuckets = [];
+    for (const st of validStops) {
+      const lng = Number(st.place.lng);
+      const lat = Number(st.place.lat);
+      const existing = spotBuckets.find((b) => distanceMeters(b.lng, b.lat, lng, lat) <= 45);
+      if (existing) {
+        existing.items.push(st);
+      } else {
+        spotBuckets.push({ lng, lat, items: [st] });
+      }
+    }
+
+    for (const bucket of spotBuckets) {
+      const el = document.createElement('div');
+      el.className = 'viewing-route-stack';
+      const rowsHtml = bucket.items
+        .map((it) => {
+          const timeText = it.time ? escapeHtml(it.time) : '待定';
+          const toneCls = !it.time ? 'is-untimed' : it.conflict === 'clash' ? 'is-danger' : it.conflict === 'tight' ? 'is-warn' : '';
+          return `<button type="button" class="vrs-row ${toneCls}" data-stop-id="${escapeHtml(it.place.id)}" title="点击查看「${escapeHtml(
+            cleanDisplayTitle(it.place.name)
+          )}」">
+            <span class="vrs-num">${escapeHtml(it.numLabel || circledNumber(it.index))}</span>
+            <span class="vrs-time num">${timeText}</span>
+            <span class="vrs-title">${escapeHtml(it.shortTitle || shortMapLabel(it.place.name, 11))}</span>
+          </button>`;
+        })
+        .join('');
+      el.innerHTML = `<div class="vrs-card">${rowsHtml}</div><span class="vrs-stem"></span><span class="vrs-dot"></span>`;
+      el.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-stop-id]');
+        if (!btn) return;
+        ev.stopPropagation();
+        onStopClick?.(btn.dataset.stopId);
+      });
+
+      const marker = new this.AMap.Marker({
+        position: [bucket.lng, bucket.lat],
+        content: el,
+        anchor: 'bottom-center',
+        offset: new this.AMap.Pixel(0, 5),
+        zIndex: 215
+      });
+      add(marker);
+    }
+
+    this.map.add(this.viewingRouteOverlays);
+    if (spotBuckets.length === 1) {
+      this.panTo(spotBuckets[0].lng, spotBuckets[0].lat, 15.8);
+    } else {
+      this.map.setFitView(this.viewingRouteOverlays, false, this.avoidPadding(96), 16);
+    }
+    return true;
+  }
+
+  clearViewingRoute() {
+    if (!this.map || this.viewingRouteOverlays.length === 0) return;
+    this.map.remove(this.viewingRouteOverlays);
+    this.viewingRouteOverlays = [];
   }
 
   // ==================== 我的位置 ====================

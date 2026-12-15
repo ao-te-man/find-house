@@ -85,6 +85,7 @@
             <button class="seg-btn filter-pill" data-kind="area">找房区域 <span class="count" id="countArea">0</span></button>
             <button class="seg-btn filter-pill" data-kind="house">具体房子 <span class="count" id="countHouse">0</span></button>
             <button class="seg-btn filter-pill" data-kind="spot">重要地点 <span class="count" id="countSpot">0</span></button>
+            <button class="seg-btn filter-pill is-timeline-pill" data-kind="timeline">看房日程 <span class="count" id="countTimeline">0</span></button>
           </div>
           <div id="spotSubFilterBar" class="spot-subfilter hidden" aria-label="重要地点细分筛选"></div>
           <div id="sortRow" class="sort-row"></div>
@@ -282,6 +283,33 @@
         <div class="form-group spot-cat-group" id="placeStatusGroup">
           <label>看房进度标记 <em>选填 · 点已选项可清除</em></label>
           <div class="spot-cat-selector" id="modalStatusSelector"></div>
+        </div>
+
+        <!-- 看房日程安排（仅「具体房子」展开，直接同步到「看房日程」时间线） -->
+        <div class="house-viewing-box hidden" id="houseViewingGroup">
+          <div class="hs-header">
+            <span class="hs-title">📅 看房日程安排 <em>选填 · 自动同步至「看房日程」</em></span>
+            <button type="button" id="btnClearModalViewing" class="inline-clear-btn hidden">清除看房日程</button>
+          </div>
+          <div class="form-row hv-datetime-row">
+            <div class="form-group">
+              <label for="viewingDate">约看日期</label>
+              <input type="date" id="viewingDate" />
+            </div>
+            <div class="form-group">
+              <div class="form-label-row">
+                <label for="viewingTime">具体钟点 <em>24h</em></label>
+                <button type="button" id="btnViewingTimeTbd" class="hv-inline-link">待定钟点</button>
+              </div>
+              <input type="time" id="viewingTime" />
+            </div>
+          </div>
+          <div class="hs-quick-pills" id="viewingDatePresets"></div>
+          <div class="hs-quick-pills" id="viewingTimePresets"></div>
+          <div class="form-group">
+            <label for="viewingNote">接头方式 / 现场提醒 <em>选填</em></label>
+            <input type="text" id="viewingNote" maxlength="140" placeholder="如：到楼下小红书喊她 / 门锁密码 / 微信…" />
+          </div>
         </div>
 
         <div class="form-row two-col">
@@ -488,6 +516,62 @@
         <button type="button" id="btnRunSmartImport" class="btn btn-primary">自动识别并定位</button>
       </div>
     </div>
+  </dialog>
+
+  <!-- ==================== 弹窗 7：快速排期 / 从已有房源添加看房日程 ==================== -->
+  <dialog id="viewingQuickModal" class="modal modal-sm">
+    <form id="viewingQuickForm" class="modal-card" method="dialog">
+      <div class="modal-header">
+        <h2 id="viewingQuickTitle">📅 安排看房日程</h2>
+        <button type="button" class="modal-close" data-close="viewingQuickModal" aria-label="关闭"><span class="i is-sym" aria-hidden="true">✕</span></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="vqHouseId" />
+
+        <div id="vqPickerSection" class="vq-picker-section hidden">
+          <div class="form-label-row">
+            <label for="vqSearchInput">选择已有房源排期</label>
+            <button type="button" id="btnVqCreateNewHouse" class="inline-magic-btn">+ 新建一套房源并排期</button>
+          </div>
+          <input type="text" id="vqSearchInput" placeholder="搜小区名 / 房源标题 / 帖主 / 租金…" autocomplete="off" />
+          <div id="vqHouseList" class="vq-house-list" role="listbox"></div>
+        </div>
+
+        <div id="vqTargetBanner" class="vq-target-banner hidden"></div>
+
+        <div class="form-row hv-datetime-row">
+          <div class="form-group">
+            <label for="vqDate">约看日期</label>
+            <input type="date" id="vqDate" />
+          </div>
+          <div class="form-group">
+            <div class="form-label-row">
+              <label for="vqTime">具体钟点 <em>24h</em></label>
+              <button type="button" id="btnVqTimeTbd" class="hv-inline-link">待定钟点</button>
+            </div>
+            <input type="time" id="vqTime" />
+          </div>
+        </div>
+        <div class="hs-quick-pills" id="vqDatePresets"></div>
+        <div class="hs-quick-pills" id="vqTimePresets"></div>
+
+        <div id="vqConflictHint" class="vq-conflict-hint hidden"></div>
+
+        <div class="form-group">
+          <label for="vqNote">接头方式 / 现场提醒 <em>选填</em></label>
+          <input type="text" id="vqNote" maxlength="140" placeholder="如：到楼下小红书发消息喊她 / 门锁密码 / 微信…" />
+        </div>
+      </div>
+      <div class="modal-footer between">
+        <div>
+          <button type="button" id="btnVqClear" class="btn btn-ghost btn-sm is-danger-ghost hidden">清除看房日程</button>
+        </div>
+        <div class="modal-footer-right">
+          <button type="button" class="btn btn-quiet" data-close="viewingQuickModal">取消</button>
+          <button type="submit" id="btnVqSubmit" class="btn btn-primary">保存日程</button>
+        </div>
+      </div>
+    </form>
   </dialog>
 
   <!-- 看房标记一键选择菜单（点任意卡片上的「标记」直接弹出，免循环盲点） -->

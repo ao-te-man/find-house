@@ -31,6 +31,15 @@ import {
   HOUSE_TAG_LIST,
   formatRoomAreaText,
   normalizeHouseSpecs,
+  normalizeHouseViewing,
+  localDateStr,
+  parseTimeMinutes,
+  formatViewingDateHeader,
+  formatViewingBadgeText,
+  isViewingArchived,
+  computeViewingTransfer,
+  buildViewingTimelineGroups,
+  circledNumber,
   groupCommunityPlaces,
   cleanDisplayTitle,
   escapeHtml,
@@ -63,7 +72,12 @@ const DEFAULT_FEISHU_URL = 'https://my.feishu.cn/docx/Ls88dzPstoD33Cx5H8kc1pMEnz
 const SZ_BOUNDS = { minLng: 113.6, maxLng: 114.8, minLat: 22.35, maxLat: 22.95 };
 
 // 排序 / 通勤口径 / 已淘汰分组展开态（默认展开，避免把区域标灰后突然从列表消失）
-const LS_KEYS = { sort: 'fh.sortKey', mode: 'fh.commuteMode', showExcluded: 'fh.showArchived' };
+const LS_KEYS = {
+  sort: 'fh.sortKey',
+  mode: 'fh.commuteMode',
+  showExcluded: 'fh.showArchived',
+  showTlArchived: 'fh.showTlArchived'
+};
 function lsGet(key, fallback = null) {
   try {
     return localStorage.getItem(key) ?? fallback;
@@ -86,6 +100,8 @@ const state = {
   sortKey: ['recent', 'commute', 'price', 'near'].includes(lsGet(LS_KEYS.sort)) ? lsGet(LS_KEYS.sort) : 'recent',
   commuteMode: COMMUTE_MODES[lsGet(LS_KEYS.mode)] ? lsGet(LS_KEYS.mode) : 'ebike',
   showExcluded: lsGet(LS_KEYS.showExcluded, '1') !== '0',
+  showTimelineArchived: lsGet(LS_KEYS.showTlArchived, '0') === '1',
+  expandedTlNotes: new Set(),
   openRows: new Set(),
   store: {
     settings: {
@@ -113,10 +129,12 @@ const state = {
   spotCategoryFilter: 'all',
   spotCatTouched: false,
   sourceTouched: false,
+  statusTouched: false,
   modalSource: '',
   modalStatus: '',
   modalSpecs: { elevator: '', orientation: '', utilities: '', tags: [] },
   modalCandidates: [],
+  vqMode: 'picker',
   smartPresetSource: '',
   statusMenuTargetId: '',
   selectedId: null,
@@ -124,6 +142,7 @@ const state = {
   collapsedClusters: new Set(),
   hoverId: null,
   activeRoute: null,
+  activeViewingRoute: '',
   pendingCommute: new Set(),
   myLocation: null,
   geoAttempted: false,
@@ -680,6 +699,12 @@ function updateCounts() {
   $('countArea').textContent = String(places.filter((p) => p.kind === 'area').length);
   $('countHouse').textContent = String(places.filter((p) => p.kind === 'house').length);
   $('countSpot').textContent = String(places.filter((p) => p.kind === 'spot').length);
+  const tl = buildViewingTimelineGroups(places);
+  const tlCount = tl.stats.activeTotal > 0 ? tl.stats.activeTotal : tl.stats.totalScheduled;
+  const tlCountEl = $('countTimeline');
+  if (tlCountEl) tlCountEl.textContent = String(tlCount);
+  const tlBtn = document.querySelector('#kindFilterBar [data-kind="timeline"]');
+  tlBtn?.classList.toggle('has-upcoming', tl.stats.activeTotal > 0);
 }
 
 function refreshMap() {
@@ -990,12 +1015,32 @@ function renderGallery(p, max = 4) {
   </div>`;
 }
 
-function ownerActionsHtml(id) {
+function ownerActionsHtml(id, place = null) {
   if (state.readonly) return '';
+  const hasViewing = place?.kind === 'house' && Boolean(normalizeHouseViewing(place.viewing));
+  const scheduleBtn =
+    place?.kind === 'house'
+      ? `<button type="button" class="card-link-btn" data-action="quick-schedule" data-id="${id}" title="${
+          hasViewing ? '修改或清除这套房的看房日程' : '给这套房安排看房日期与钟点'
+        }">${hasViewing ? '📅 改期' : '📅 约看'}</button>`
+      : '';
   return `<div class="pc-footer-group pc-owner-actions">
+    ${scheduleBtn}
     <button type="button" class="card-link-btn" data-action="edit" data-id="${id}">编辑</button>
     <button type="button" class="card-link-btn danger" data-action="delete" data-id="${id}">删除</button>
   </div>`;
+}
+
+function renderViewingBadgeHtml(p) {
+  if (!p || p.kind !== 'house') return '';
+  const v = normalizeHouseViewing(p.viewing);
+  if (!v) return '';
+  const text = formatViewingBadgeText(v);
+  const isTbd = !v.date || !v.time;
+  const tip = `已排看房日程：${text}${v.note ? ` · ${v.note}` : ''}（点击跳转到看房日程）`;
+  return `<button type="button" class="viewing-badge ${isTbd ? 'is-tbd' : ''}" data-action="jump-to-timeline" data-id="${escapeHtml(
+    p.id
+  )}" title="${escapeHtml(tip)}">📅 ${escapeHtml(text)}</button>`;
 }
 
 function distanceToMeHtml(p) {
@@ -1034,6 +1079,10 @@ function renderCard(p, i, ctx = {}) {
   const srcMeta = getHouseSourceMeta(p);
   if (p.kind === 'house' && srcMeta && !link) {
     metaBits.splice(1, 0, sourceBadgeHtml(p));
+  }
+  const viewingBadge = renderViewingBadgeHtml(p);
+  if (viewingBadge) {
+    metaBits.splice(1, 0, viewingBadge);
   }
   const metaHtml = metaBits.join('<span class="pc-sep">·</span>');
 
@@ -1078,7 +1127,7 @@ function renderCard(p, i, ctx = {}) {
               : ''
           }
         </div>
-        ${ownerActionsHtml(id)}
+        ${ownerActionsHtml(id, p)}
       </div>
     </article>`;
 }
@@ -1138,9 +1187,18 @@ function renderHouseRow(h, { area, houses, sharedPlace }) {
   }
 
   const specsFullHtml = renderHouseSpecsHtml(h);
-  const specsCompactHtml = !open ? renderHouseSpecsHtml(h, { compact: true }) : '';
+  const viewingBadge = renderViewingBadgeHtml(h);
+  const rawSpecsCompactHtml = !open ? renderHouseSpecsHtml(h, { compact: true }) : '';
+  const specsCompactHtml = !open
+    ? viewingBadge
+      ? rawSpecsCompactHtml
+        ? rawSpecsCompactHtml.replace('<div class="hr-specs">', `<div class="hr-specs">${viewingBadge}`)
+        : `<div class="hr-specs">${viewingBadge}</div>`
+      : rawSpecsCompactHtml
+    : '';
   const detail = open
     ? `<div class="hr-detail">
+        ${viewingBadge ? `<div class="pc-specs">${viewingBadge}</div>` : ''}
         ${specsFullHtml}
         ${priceNote ? `<div class="pc-price-note">${escapeHtml(priceNote)}</div>` : ''}
         ${notesHtml ? `<div class="pc-notes">${notesHtml}</div>` : ''}
@@ -1156,7 +1214,7 @@ function renderHouseRow(h, { area, houses, sharedPlace }) {
             }
             <a class="card-link-btn" href="${escapeHtml(navUrlFor(h))}" target="_blank" rel="noopener">导航 ↗</a>
           </div>
-          ${ownerActionsHtml(id)}
+          ${ownerActionsHtml(id, h)}
         </div>
       </div>`
     : `${specsCompactHtml}${!fromNotes && notesHtml ? `<div class="hr-note">${notesHtml}</div>` : ''}`;
@@ -1329,6 +1387,14 @@ function renderClusterSection({ clusterId, title, area, houses }) {
     toMe
   ].filter(Boolean);
 
+  const scheduledInCluster = houses.filter((h) => Boolean(normalizeHouseViewing(h.viewing)) && !isViewingArchived(h));
+  const clusterViewingPill =
+    scheduledInCluster.length > 0
+      ? `<button type="button" class="viewing-badge" data-action="jump-to-timeline" data-id="${escapeHtml(
+          scheduledInCluster[0].id
+        )}" title="该小区有 ${scheduledInCluster.length} 套待看房日程（点击跳转查看看房日程）">📅 ${scheduledInCluster.length}场约看</button>`
+      : '';
+
   return `
     <section class="area-cluster ${isActive ? 'is-cluster-active' : ''} ${isHover ? 'is-hover' : ''} ${collapsed ? 'is-collapsed' : ''} ${
     isMutedStatus(gStatus) ? 'st-muted' : ''
@@ -1338,6 +1404,7 @@ function renderClusterSection({ clusterId, title, area, houses }) {
           <strong class="ac-title">${escapeHtml(title)}</strong>
           ${area ? statusBtnHtml(area) : ''}
           <span class="ac-badge">${houses.length} 套</span>
+          ${clusterViewingPill}
           ${metaBits.length ? `<span class="ac-meta">${metaBits.join('<span class="pc-sep">·</span>')}</span>` : ''}
         </div>
         <div class="ac-actions">
@@ -1351,7 +1418,7 @@ function renderClusterSection({ clusterId, title, area, houses }) {
               ? `<button type="button" class="card-link-btn" data-action="add-house-here" data-id="${escapeHtml(area.id)}">+ 记一套</button>`
               : ''
           }
-          ${area ? ownerActionsHtml(escapeHtml(area.id)) : ''}
+          ${area ? ownerActionsHtml(escapeHtml(area.id), area) : ''}
           <button type="button" class="ac-toggle-btn" data-action="toggle-cluster" data-cluster-id="${cid}">
             ${collapsed ? `展开 ${houses.length} 套` : '收起'}
           </button>
@@ -1443,6 +1510,11 @@ function nearestInfo() {
 function renderSortRow() {
   const el = $('sortRow');
   if (!el) return;
+  if (state.filterKind === 'timeline') {
+    el.classList.add('hidden');
+    return;
+  }
+  el.classList.remove('hidden');
   const key = effectiveSortKey();
   const mode = COMMUTE_MODES[state.commuteMode];
   const opts = [
@@ -1476,9 +1548,474 @@ function renderBlocks(blocks) {
     .join('');
 }
 
+// ==================== 看房日程（Viewing Timeline）深度关联视图 ====================
+function renderInlineTextWithLinks(str = '') {
+  if (!str) return '';
+  let html = '';
+  let last = 0;
+  for (const m of String(str).matchAll(URL_RE)) {
+    html += escapeHtml(str.slice(last, m.index));
+    const url = safeUrl(m[0]);
+    html += url ? `<a class="note-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">打开链接 ↗</a>` : escapeHtml(m[0]);
+    last = m.index + m[0].length;
+  }
+  html += escapeHtml(str.slice(last));
+  return html;
+}
+
+function formatNoteSegmentHtml(seg = '') {
+  const trimmed = seg.trim();
+  if (!trimmed) return '';
+  const inner = renderInlineTextWithLinks(trimmed);
+  if (/^🚨/.test(trimmed)) return `<span class="tl-note-danger">${inner}</span>`;
+  if (/^⚠️/.test(trimmed)) return `<span class="tl-note-warn">${inner}</span>`;
+  return inner;
+}
+
+function renderTimelineNotesHtml(h) {
+  const cleaned = cleanNotesText(h?.notes || '');
+  if (!cleaned) return '';
+  const expanded = state.expandedTlNotes.has(h.id);
+  const needFold = cleaned.length > 320;
+  const displayRaw = !needFold || expanded ? cleaned : cleaned.slice(0, 260).trim() + '…';
+
+  const linesHtml = displayRaw
+    .split(/\n+/)
+    .map((line) => {
+      const parts = line.split(/\s*·\s*/).filter((x) => x.trim().length > 0);
+      if (parts.length <= 1) return formatNoteSegmentHtml(line);
+      return parts.map((pt) => formatNoteSegmentHtml(pt)).join(' <span class="pc-sep">·</span> ');
+    })
+    .join('\n');
+
+  // 若长备注处于折叠态，把后半段里的 🚨 / ⚠️ 避雷项单独置顶透出，确保现场绝不漏看
+  let extraAlertsHtml = '';
+  if (needFold && !expanded) {
+    const hiddenTail = cleaned.slice(250);
+    const tailAlerts = hiddenTail
+      .split(/\n+|\s*·\s*/)
+      .map((s) => s.trim())
+      .filter((s) => /^(?:🚨|⚠️)/.test(s));
+    if (tailAlerts.length) {
+      extraAlertsHtml = '\n' + tailAlerts.map((a) => formatNoteSegmentHtml(a)).join(' ');
+    }
+  }
+
+  return `<div class="tl-notes-wrap">
+    <div class="tl-notes">${linesHtml}${extraAlertsHtml}</div>
+    ${
+      needFold
+        ? `<button type="button" class="tl-notes-toggle" data-action="toggle-tl-note" data-id="${escapeHtml(h.id)}">${
+            expanded ? '收起部分备注 ▴' : '展开完整房源笔记 ▾'
+          }</button>`
+        : ''
+    }
+  </div>`;
+}
+
+function shortTimelineMapStopTitle(h, parentArea = null) {
+  const full = cleanDisplayTitle(h.name);
+  const stripped = full.replace(/\(.*?\)|（.*?）/g, '').trim();
+  if (parentArea) {
+    const areaTitle = cleanDisplayTitle(parentArea.name).replace(/[·\s]/g, '');
+    const rest = stripped
+      .replace(cleanDisplayTitle(parentArea.name), '')
+      .replace(/^[\s·\-—－:：]+/, '')
+      .trim();
+    if (rest && rest.length <= 10) {
+      const shortArea = areaTitle.slice(0, 4);
+      return `${shortArea}·${rest.slice(0, 7)}`;
+    }
+  }
+  return stripped.length > 11 ? stripped.slice(0, 10) + '…' : stripped;
+}
+
+function renderTimelineStopCard(h, { stopIdx = null, parentArea = null, mode = 'timed' } = {}) {
+  const id = escapeHtml(h.id);
+  const v = normalizeHouseViewing(h.viewing) || { date: '', time: '', note: '' };
+  const st = placeStatus(h);
+  const isSelected = !state.selectedClusterId && state.selectedId === h.id;
+  const mutedCls = isMutedStatus(st) ? 'st-muted' : '';
+  const { main: priceMain, note: priceNote } = priceParts(h.price);
+  const link = safeUrl(h.link) || firstUrlIn(h.notes);
+  const srcMeta = getHouseSourceMeta(h);
+
+  const numPrefix = stopIdx != null ? `<span class="tl-stop-num">${escapeHtml(circledNumber(stopIdx))}</span>` : '';
+  let badgeTone = '';
+  let badgeLabel = '';
+  if (mode === 'timed') {
+    badgeLabel = `${numPrefix}<span>${escapeHtml(v.time)}</span>`;
+  } else if (mode === 'untimed') {
+    badgeTone = 'is-tbd';
+    badgeLabel = `${numPrefix}<span>待定钟点</span>`;
+  } else if (mode === 'undated') {
+    badgeTone = 'is-anytime';
+    badgeLabel = `<span>🔓 ${escapeHtml(formatViewingBadgeText(v))}</span>`;
+  } else {
+    badgeTone = 'is-tbd';
+    const archText = [v.date ? formatViewingDateHeader(v.date).short : '', v.time || ''].filter(Boolean).join(' ') || '已归档日程';
+    badgeLabel = `<span>${escapeHtml(archText)}</span>`;
+  }
+
+  const timeBadgeHtml = state.readonly
+    ? `<span class="tl-time-badge ${badgeTone}">${badgeLabel}</span>`
+    : `<button type="button" class="tl-time-badge ${badgeTone}" data-action="quick-schedule" data-id="${id}" title="点击快速调整约看日期 / 具体钟点 / 接头备注">${badgeLabel}</button>`;
+
+  const areaPillHtml = parentArea
+    ? `<button type="button" class="tl-area-pill" data-action="focus-timeline-area" data-area-id="${escapeHtml(
+        parentArea.id
+      )}" data-id="${id}" title="在地图定位所属小区「${escapeHtml(cleanDisplayTitle(parentArea.name))}」">🏘️ ${escapeHtml(
+        cleanDisplayTitle(parentArea.name)
+      )}</button>`
+    : '';
+
+  const meetingNoteHtml = v.note
+    ? `<div class="tl-meeting-note ${mode === 'untimed' ? 'is-tbd' : ''}">
+        <span>📌 ${renderInlineTextWithLinks(v.note)}</span>
+        ${!state.readonly ? `<button type="button" class="tl-meeting-edit" data-action="quick-schedule" data-id="${id}">改备注</button>` : ''}
+      </div>`
+    : '';
+
+  const commuteSource = h.commute ? h : parentArea?.commute ? parentArea : h;
+  const specsHtml = renderHouseSpecsHtml(h);
+  const notesBlockHtml = renderTimelineNotesHtml(h);
+  const galleryHtml = renderGallery(h, 6);
+  const modeCls = mode === 'untimed' ? 'is-untimed' : mode === 'undated' ? 'is-undated' : '';
+
+  return `
+    <article class="tl-stop-card ${modeCls} ${isSelected ? 'selected' : ''} ${st ? `st-${st}` : ''} ${mutedCls} ${
+    state.hoverId === h.id ? 'is-hover' : ''
+  }" data-place-id="${id}" tabindex="0">
+      <div class="tl-card-top">
+        <div class="tl-card-top-left">
+          ${timeBadgeHtml}
+          ${areaPillHtml}
+        </div>
+        <div class="tl-card-top-right">
+          ${statusBtnHtml(h)}
+          ${priceMain ? `<span class="pc-price">${priceMain}</span>` : ''}
+        </div>
+      </div>
+
+      <div class="tl-title-block">
+        <div class="tl-house-title">${escapeHtml(cleanDisplayTitle(h.name))}</div>
+        ${priceNote ? `<div class="pc-price-note">${escapeHtml(priceNote)}</div>` : ''}
+      </div>
+
+      ${meetingNoteHtml}
+      ${specsHtml}
+      ${renderCommute(commuteSource)}
+      ${galleryHtml}
+      ${notesBlockHtml}
+
+      <div class="tl-card-footer">
+        <div class="tl-footer-left">
+          <button type="button" class="card-link-btn" data-action="locate-on-map" data-id="${id}" title="在地图平移缩放定位并高亮地块">📍 地图定位</button>
+          <a class="card-link-btn" href="${escapeHtml(navUrlFor(h))}" target="_blank" rel="noopener" title="用高德地图导航过去">🧭 导航去这</a>
+          ${
+            link
+              ? srcMeta
+                ? sourceBadgeHtml(h, { link })
+                : `<a class="card-link-btn" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">房源链接 ↗</a>`
+              : ''
+          }
+          <button type="button" class="card-link-btn" data-action="jump-to-house-in-list" data-id="${id}" title="切换到全部列表并展开所在小区对比同小区其他房源">📂 在房源列表中查看</button>
+        </div>
+        ${
+          !state.readonly
+            ? `<div class="tl-footer-right">
+                <button type="button" class="card-link-btn" data-action="quick-schedule" data-id="${id}">🕒 改时间</button>
+                <button type="button" class="card-link-btn" data-action="edit" data-id="${id}" title="打开完整编辑弹窗，可修改备注、参数或直接 ⌘V 粘贴现场看房照片">✏️ 编辑房源/记实况</button>
+              </div>`
+            : ''
+        }
+      </div>
+    </article>`;
+}
+
+function renderTimelineView(container) {
+  container.classList.add('is-timeline-view');
+  const tl = buildViewingTimelineGroups(state.store.places);
+  const { datedGroups, undatedItems, archivedItems, houseToArea, stats } = tl;
+
+  if (stats.totalScheduled === 0) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-emoji" aria-hidden="true">📅 🏠 🛵</div>
+        <div class="empty-title">还没有安排看房日程</div>
+        <p>把约好的看房日期、具体钟点与接头备注挂到具体房源上，自动按时间线排列并检测跨小区赶路冲突。</p>
+        ${
+          !state.readonly
+            ? `<div style="margin-top:14px"><button type="button" class="btn btn-primary" data-action="open-viewing-picker">+ 添加看房日程</button></div>`
+            : ''
+        }
+      </div>`;
+    return;
+  }
+
+  const hasMultipleBuckets = datedGroups.length > 1 || (datedGroups.length === 1 && undatedItems.length > 0);
+  const topRouteDate = hasMultipleBuckets ? 'all' : datedGroups[0]?.date || 'all';
+  const topRouteActive = Boolean(state.activeViewingRoute && state.activeViewingRoute === topRouteDate);
+
+  const statBits = [`<span>共 <b>${stats.activeTotal}</b> 场待看</span>`];
+  if (stats.timedTotal > 0) statBits.push(`<span><b>${stats.timedTotal}</b> 场已定钟点</span>`);
+  if (stats.untimedTotal > 0) statBits.push(`<span><b>${stats.untimedTotal}</b> 场待敲定/随时看</span>`);
+
+  const toolbarHtml = `
+    <div class="tl-toolbar">
+      <div class="tl-stats">
+        ${statBits.join('<span class="tl-stat-sep">·</span>')}
+        ${stats.conflictTotal > 0 ? `<span class="tl-stat-warn">⚠️ ${stats.conflictTotal} 处转场偏紧/撞车</span>` : ''}
+      </div>
+      <div class="tl-toolbar-actions">
+        ${
+          stats.activeTotal > 0
+            ? `<button type="button" class="tl-route-btn ${topRouteActive ? 'is-active' : ''}" data-action="draw-timeline-route" data-date="${escapeHtml(
+                topRouteDate
+              )}">${topRouteActive ? '✓ 隐藏地图动线' : '🗺️ 地图连线看房动线'}</button>`
+            : ''
+        }
+        ${
+          !state.readonly
+            ? `<button type="button" class="btn btn-primary btn-sm" data-action="open-viewing-picker">+ 添加看房日程</button>`
+            : ''
+        }
+      </div>
+    </div>`;
+
+  const datedHtml = datedGroups
+    .map((grp) => {
+      const dayRouteActive = state.activeViewingRoute === grp.date;
+      const countText =
+        grp.timedCount > 0 && grp.untimedCount > 0
+          ? `${grp.items.length} 场（${grp.timedCount}定 · ${grp.untimedCount}待敲定）`
+          : `${grp.items.length} 场`;
+
+      const stopsParts = [];
+      grp.items.forEach((h, idx) => {
+        const v = normalizeHouseViewing(h.viewing);
+        const tr = grp.transfers[idx];
+        if (idx === grp.timedCount && grp.untimedCount > 0 && grp.timedCount > 0) {
+          stopsParts.push(`<div class="tl-untimed-divider">⏳ 当日已约但待敲定具体钟点 · ${grp.untimedCount} 场</div>`);
+        }
+        if (idx > 0 && tr) {
+          stopsParts.push(
+            `<div class="tl-connector"><span class="tl-conn-pill tone-${escapeHtml(tr.tone)}">${escapeHtml(tr.text)}</span></div>`
+          );
+        }
+        stopsParts.push(
+          renderTimelineStopCard(h, {
+            stopIdx: idx,
+            parentArea: houseToArea.get(h.id) || null,
+            mode: v?.time ? 'timed' : 'untimed'
+          })
+        );
+      });
+
+      return `
+        <section class="tl-day-group" data-tl-date="${escapeHtml(grp.date)}">
+          <header class="tl-day-head">
+            <div class="tl-day-title-wrap">
+              <span class="tl-day-dot"></span>
+              <strong class="tl-day-title">${escapeHtml(grp.header.full)}</strong>
+              <span class="tl-day-count">${escapeHtml(countText)}</span>
+              ${grp.conflictCount > 0 ? `<span class="tl-stat-warn">⚠️ ${grp.conflictCount} 处转场预警</span>` : ''}
+            </div>
+            <button type="button" class="tl-route-btn ${dayRouteActive ? 'is-active' : ''}" data-action="draw-timeline-route" data-date="${escapeHtml(
+              grp.date
+            )}">${dayRouteActive ? '✓ 当日动线显示中' : '🗺️ 在地图画当日动线'}</button>
+          </header>
+          <div class="tl-rail">${stopsParts.join('')}</div>
+        </section>`;
+    })
+    .join('');
+
+  const undatedHtml =
+    undatedItems.length > 0
+      ? `<section class="tl-day-group" data-tl-date="undated">
+          <header class="tl-day-head">
+            <div class="tl-day-title-wrap">
+              <span class="tl-day-dot is-undated"></span>
+              <strong class="tl-day-title">待定日期 / 随时自助看房</strong>
+              <span class="tl-day-count">${undatedItems.length} 场</span>
+            </div>
+          </header>
+          <div class="tl-rail is-undated">
+            ${undatedItems
+              .map((h) => renderTimelineStopCard(h, { stopIdx: null, parentArea: houseToArea.get(h.id) || null, mode: 'undated' }))
+              .join('')}
+          </div>
+        </section>`
+      : '';
+
+  const showArch = state.showTimelineArchived || stats.activeTotal === 0;
+  const archivedHtml =
+    archivedItems.length > 0
+      ? `<div class="excluded-fold ${showArch ? 'is-open' : ''}">
+          <button type="button" class="excluded-toggle" data-action="toggle-tl-archived">
+            已看完 / 已结束归档 ${archivedItems.length} 场<span class="excluded-caret">${showArch ? '收起 ▴' : '展开查看 ▾'}</span>
+          </button>
+        </div>
+        ${
+          showArch
+            ? `<section class="tl-day-group" data-tl-date="archived">
+                <div class="tl-rail is-archived">
+                  ${archivedItems
+                    .map((h) => renderTimelineStopCard(h, { stopIdx: null, parentArea: houseToArea.get(h.id) || null, mode: 'archived' }))
+                    .join('')}
+                </div>
+              </section>`
+            : ''
+        }`
+      : '';
+
+  container.innerHTML = toolbarHtml + datedHtml + undatedHtml + archivedHtml;
+  state.listAnimated = true;
+}
+
+function drawTimelineRouteOnMap(dateKey = 'all') {
+  if (!mapEngine?.ready) {
+    showToast('地图尚未加载完成，请稍候重试');
+    return;
+  }
+  if (state.activeViewingRoute === dateKey) {
+    clearTemporaryMapLayers();
+    if (state.filterKind === 'timeline') renderPlaceList();
+    return;
+  }
+
+  const tl = buildViewingTimelineGroups(state.store.places);
+  let stops = [];
+  let bannerLabel = '';
+
+  if (dateKey && dateKey !== 'all') {
+    const grp = tl.datedGroups.find((g) => g.date === dateKey);
+    if (!grp || grp.items.length === 0) {
+      showToast('该日期暂无待看房源');
+      return;
+    }
+    stops = grp.items.map((h, idx) => {
+      const v = normalizeHouseViewing(h.viewing);
+      return {
+        index: idx,
+        numLabel: circledNumber(idx),
+        place: h,
+        time: v?.time || '',
+        shortTitle: shortTimelineMapStopTitle(h, tl.houseToArea.get(h.id)),
+        conflict: grp.transfers[idx]?.conflict || ''
+      };
+    });
+    bannerLabel = `📅 ${grp.header.dateLabel} 看房动线（共 ${stops.length} 站）`;
+  } else {
+    let seq = 0;
+    for (const grp of tl.datedGroups) {
+      grp.items.forEach((h, idx) => {
+        const v = normalizeHouseViewing(h.viewing);
+        stops.push({
+          index: seq,
+          numLabel: circledNumber(seq),
+          place: h,
+          time: v?.time ? (tl.datedGroups.length > 1 ? `${grp.header.short} ${v.time}` : v.time) : grp.header.short,
+          shortTitle: shortTimelineMapStopTitle(h, tl.houseToArea.get(h.id)),
+          conflict: grp.transfers[idx]?.conflict || ''
+        });
+        seq += 1;
+      });
+    }
+    for (const h of tl.undatedItems) {
+      stops.push({
+        index: seq,
+        numLabel: circledNumber(seq),
+        place: h,
+        time: '随时看',
+        shortTitle: shortTimelineMapStopTitle(h, tl.houseToArea.get(h.id)),
+        conflict: ''
+      });
+      seq += 1;
+    }
+    bannerLabel = `📅 待看房源全动线（共 ${stops.length} 站）`;
+  }
+
+  if (stops.length === 0) return showToast('当前没有可连线的待看房源');
+
+  const ok = mapEngine.drawViewingRoute(stops, {
+    onStopClick: (stopPlaceId) => {
+      selectPlace(stopPlaceId, { pan: true, from: 'map' });
+      const card = document.querySelector(`.tl-stop-card[data-place-id="${CSS.escape(stopPlaceId)}"]`);
+      if (card) {
+        card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        card.classList.remove('is-flash');
+        void card.offsetWidth;
+        card.classList.add('is-flash');
+      }
+    }
+  });
+  if (!ok) return;
+
+  state.activeRoute = null;
+  state.activeViewingRoute = dateKey;
+  showOverlayBanner(bannerLabel, 'i-calendar');
+  if (state.filterKind === 'timeline') renderPlaceList();
+  if (mqMobile.matches) setSheet('peek');
+}
+
+function jumpToTimelineStop(placeId) {
+  const p = findPlace(placeId);
+  if (!p) return;
+  if (isViewingArchived(p) && !state.showTimelineArchived) {
+    state.showTimelineArchived = true;
+    lsSet(LS_KEYS.showTlArchived, '1');
+  }
+  state.filterKind = 'timeline';
+  state.spotCategoryFilter = 'all';
+  document.querySelectorAll('#kindFilterBar .filter-pill').forEach((b) => b.classList.toggle('active', b.dataset.kind === 'timeline'));
+  renderSpotSubFilter();
+  renderPlaceList();
+  refreshMap();
+  selectPlace(placeId, { pan: true, from: 'row' });
+  setTimeout(() => {
+    const el = document.querySelector(`.tl-stop-card[data-place-id="${CSS.escape(placeId)}"]`);
+    if (el) {
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el.classList.remove('is-flash');
+      void el.offsetWidth;
+      el.classList.add('is-flash');
+    }
+  }, 40);
+}
+
+function jumpToHouseInList(placeId) {
+  const p = findPlace(placeId);
+  if (!p) return;
+  if (isMutedStatus(placeStatus(p)) && !state.showExcluded) {
+    state.showExcluded = true;
+    lsSet(LS_KEYS.showExcluded, '1');
+  }
+  const { placeToClusterId } = groupCommunityPlaces(state.store.places);
+  const cid = placeToClusterId.get(placeId);
+  if (cid) state.collapsedClusters.delete(cid);
+  state.openRows.add(placeId);
+  state.filterKind = 'all';
+  state.spotCategoryFilter = 'all';
+  document.querySelectorAll('#kindFilterBar .filter-pill').forEach((b) => b.classList.toggle('active', b.dataset.kind === 'all'));
+  renderSpotSubFilter();
+  renderPlaceList();
+  refreshMap();
+  selectPlace(placeId, { pan: true, from: 'row' });
+  setTimeout(() => {
+    const el = document.querySelector(`[data-place-id="${CSS.escape(placeId)}"]`);
+    if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, 40);
+}
+
 function renderPlaceList() {
   const container = $('placeListContainer');
   renderSortRow();
+  if (state.filterKind === 'timeline') {
+    renderTimelineView(container);
+    return;
+  }
+  container.classList.remove('is-timeline-view');
   const grouping = groupCommunityPlaces(state.store.places);
   let list = [...state.store.places];
   if (state.filterKind !== 'all') list = list.filter((p) => p.kind === state.filterKind);
@@ -1555,11 +2092,20 @@ function renderPlaceList() {
 // 只同步「路线」按钮的激活态，避免整表重绘导致缩略图闪烁
 function syncOverlayStates() {
   document.querySelectorAll('.cm-seg[data-route]').forEach((seg) => seg.classList.toggle('is-active', state.activeRoute === seg.dataset.route));
+  document.querySelectorAll('.tl-route-btn[data-date]').forEach((btn) =>
+    btn.classList.toggle('is-active', Boolean(state.activeViewingRoute) && btn.dataset.date === state.activeViewingRoute)
+  );
 }
 
 function updateSelectionUI() {
-  document.querySelectorAll('.place-card, .house-row').forEach((card) => {
-    card.classList.toggle('selected', !state.selectedClusterId && card.dataset.placeId === state.selectedId);
+  const clusterMemberSet =
+    state.filterKind === 'timeline' && state.selectedClusterId ? groupMemberIds(state.selectedClusterId) : null;
+  document.querySelectorAll('.place-card, .house-row, .tl-stop-card').forEach((card) => {
+    const pid = card.dataset.placeId;
+    const isSel = clusterMemberSet
+      ? clusterMemberSet.has(pid)
+      : !state.selectedClusterId && pid === state.selectedId;
+    card.classList.toggle('selected', Boolean(isSel));
   });
   document.querySelectorAll('.area-cluster').forEach((sec) => {
     sec.classList.toggle('is-cluster-active', sec.dataset.clusterId === state.selectedClusterId);
@@ -1571,7 +2117,7 @@ function setHover(id) {
   if (state.hoverId === id) return;
   state.hoverId = id;
   mapEngine?.setHoverId(id);
-  document.querySelectorAll('.place-card, .house-row').forEach((card) => card.classList.toggle('is-hover', card.dataset.placeId === id));
+  document.querySelectorAll('.place-card, .house-row, .tl-stop-card').forEach((card) => card.classList.toggle('is-hover', card.dataset.placeId === id));
   document.querySelectorAll('.area-cluster').forEach((sec) => sec.classList.toggle('is-hover', sec.dataset.clusterId === id));
 }
 
@@ -1618,7 +2164,12 @@ function selectCluster(clusterId, primary, { from = 'list' } = {}) {
   mapEngine?.reveal({ id: clusterId, lng: primary.lng, lat: primary.lat }, { allowZoom: from !== 'map' });
 
   const clusterEl = document.querySelector(`.area-cluster[data-cluster-id="${CSS.escape(clusterId)}"]`);
-  if (clusterEl && !mqMobile.matches) clusterEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  if (clusterEl && !mqMobile.matches) {
+    clusterEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  } else if (state.filterKind === 'timeline' && !mqMobile.matches) {
+    const firstTlCard = [...document.querySelectorAll('.tl-stop-card')].find((el) => members.has(el.dataset.placeId));
+    firstTlCard?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
 }
 
 function selectPlace(id, { pan = true, from = 'list' } = {}) {
@@ -2202,6 +2753,7 @@ async function runSmartRecognize(rawText, { presetSource = '', intoOpenPlaceModa
   const firstCand = parsed.candidates?.[0] || null;
   state.spotCatTouched = false;
   state.sourceTouched = Boolean(finalSource);
+  state.statusTouched = false;
   $('placeModalTitle').textContent = '✨ 已识别房源 · 确认后保存';
   $('placeId').value = '';
   $('placeAreaId').value = firstCand?.areaId || '';
@@ -2222,6 +2774,7 @@ async function runSmartRecognize(rawText, { presetSource = '', intoOpenPlaceModa
   setHouseSourceValue(finalSource);
   setModalStatusValue('todo');
   setModalHouseSpecs(parsed.specs || null);
+  setModalHouseViewing(null);
   renderModalPoiCandidates(parsed.candidates || [], 0);
   if (firstCand) applyModalLocationCandidate(firstCand);
 
@@ -2236,6 +2789,313 @@ async function runSmartRecognize(rawText, { presetSource = '', intoOpenPlaceModa
   }
 }
 
+// ==================== 弹窗看房日程表单与快速排期弹窗 ====================
+const VIEWING_TIME_PRESETS = ['19:00', '19:30', '20:00', '20:30', '21:00', '14:00', '16:00'];
+
+function buildQuickDatePills(base = new Date()) {
+  const wdNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const addDays = (offset) => {
+    const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + offset);
+    return {
+      date: localDateStr(d),
+      wd: d.getDay(),
+      wdLabel: wdNames[d.getDay()],
+      md: `${d.getMonth() + 1}/${d.getDate()}`
+    };
+  };
+
+  const pills = [];
+  const seen = new Set();
+  const pushDay = (offset, customLabel = '') => {
+    const info = addDays(offset);
+    if (seen.has(info.date)) return;
+    seen.add(info.date);
+    pills.push({
+      date: info.date,
+      label: customLabel || `${info.wdLabel} (${info.md})`
+    });
+  };
+
+  const d0 = addDays(0);
+  const d1 = addDays(1);
+  pushDay(0, `今天 (${d0.md})`);
+  pushDay(1, `明天·${d1.wdLabel}`);
+
+  // 找最近的周四（若今天/明天已是周四则补后天）
+  for (let off = 2; off <= 7; off++) {
+    const info = addDays(off);
+    if (info.wd === 4) {
+      pushDay(off, `周四 (${info.md})`);
+      break;
+    }
+  }
+  // 补齐即将到来的周六、周日
+  for (let off = 2; off <= 8; off++) {
+    const info = addDays(off);
+    if (info.wd === 6) pushDay(off, `周六 (${info.md})`);
+    if (info.wd === 0) pushDay(off, `周日 (${info.md})`);
+  }
+
+  pills.push({ date: '', label: '待定日期' });
+  return pills;
+}
+
+function renderViewingPresetControls(dateContainerId, timeContainerId) {
+  const dateWrap = $(dateContainerId);
+  if (dateWrap) {
+    const pills = buildQuickDatePills();
+    dateWrap.innerHTML = pills
+      .map((p) => `<button type="button" class="hs-mini-pill" data-vdate="${escapeHtml(p.date)}">${escapeHtml(p.label)}</button>`)
+      .join('');
+  }
+  const timeWrap = $(timeContainerId);
+  if (timeWrap && timeWrap.childElementCount === 0) {
+    timeWrap.innerHTML = VIEWING_TIME_PRESETS.map(
+      (t) => `<button type="button" class="hs-mini-pill num" data-vtime="${escapeHtml(t)}">${escapeHtml(t)}</button>`
+    ).join('');
+  }
+}
+
+function syncModalViewingUI() {
+  const dVal = ($('viewingDate')?.value || '').trim();
+  const tVal = ($('viewingTime')?.value || '').trim();
+  const nVal = ($('viewingNote')?.value || '').trim();
+  const hasAny = Boolean(dVal || tVal || nVal);
+  $('btnClearModalViewing')?.classList.toggle('hidden', !hasAny);
+
+  document.querySelectorAll('#viewingDatePresets .hs-mini-pill').forEach((b) => {
+    const bd = b.dataset.vdate || '';
+    b.classList.toggle('active', bd ? bd === dVal : !dVal && Boolean(tVal || nVal));
+  });
+  document.querySelectorAll('#viewingTimePresets .hs-mini-pill').forEach((b) => {
+    b.classList.toggle('active', Boolean(tVal) && b.dataset.vtime === tVal);
+  });
+}
+
+function setModalHouseViewing(raw = null) {
+  renderViewingPresetControls('viewingDatePresets', 'viewingTimePresets');
+  const v = normalizeHouseViewing(raw);
+  if ($('viewingDate')) $('viewingDate').value = v?.date || '';
+  if ($('viewingTime')) $('viewingTime').value = v?.time || '';
+  if ($('viewingNote')) $('viewingNote').value = v?.note || '';
+  syncModalViewingUI();
+}
+
+function collectModalHouseViewing() {
+  return normalizeHouseViewing({
+    date: $('viewingDate')?.value || '',
+    time: $('viewingTime')?.value || '',
+    note: $('viewingNote')?.value || ''
+  });
+}
+
+function maybeDefaultModalStatusToTodo() {
+  if (!state.statusTouched && !state.modalStatus && collectModalHouseViewing()) {
+    setModalStatusValue('todo');
+  }
+}
+
+function renderVqTargetBanner(house) {
+  const banner = $('vqTargetBanner');
+  if (!banner) return;
+  if (!house) {
+    banner.classList.add('hidden');
+    banner.innerHTML = '';
+    return;
+  }
+  const { houseToArea } = groupCommunityPlaces(state.store.places);
+  const parentArea = houseToArea.get(house.id);
+  const { main: priceMain } = priceParts(house.price);
+  const metaParts = [
+    parentArea ? `🏘️ ${cleanDisplayTitle(parentArea.name)}` : '',
+    priceMain ? priceMain.replace(/<[^>]+>/g, '') : ''
+  ].filter(Boolean);
+
+  banner.innerHTML = `
+    <div class="vq-target-info">
+      <div class="vq-target-title">${escapeHtml(cleanDisplayTitle(house.name))}</div>
+      ${metaParts.length ? `<div class="vq-target-meta">${escapeHtml(metaParts.join(' · '))}</div>` : ''}
+    </div>
+    ${
+      state.vqMode === 'picker'
+        ? `<button type="button" class="card-link-btn" id="btnVqSwitchHouse">换一套</button>`
+        : `<button type="button" class="card-link-btn" id="btnVqOpenFullEdit">完整编辑 ↗</button>`
+    }`;
+  banner.classList.remove('hidden');
+}
+
+function renderVqHouseList(filterText = '') {
+  const listEl = $('vqHouseList');
+  if (!listEl) return;
+  const q = String(filterText || '').trim().toLowerCase();
+  const { houseToArea } = groupCommunityPlaces(state.store.places);
+  const selectedId = $('vqHouseId')?.value || '';
+
+  const houses = state.store.places
+    .filter((p) => p.kind === 'house')
+    .sort((a, b) => {
+      const ma = isMutedStatus(placeStatus(a)) ? 1 : 0;
+      const mb = isMutedStatus(placeStatus(b)) ? 1 : 0;
+      if (ma !== mb) return ma - mb;
+      const va = normalizeHouseViewing(a.viewing) ? 1 : 0;
+      const vb = normalizeHouseViewing(b.viewing) ? 1 : 0;
+      if (va !== vb) return va - vb; // 未排期的优先排前面，方便快速添加
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    })
+    .filter((h) => {
+      if (!q) return true;
+      const areaName = houseToArea.get(h.id)?.name || '';
+      const hay = `${h.name} ${areaName} ${h.price || ''} ${h.notes || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+  if (houses.length === 0) {
+    listEl.innerHTML = `<div class="search-item is-message"><span>未找到匹配的已保存房源，可点右上角「+ 新建一套房源并排期」</span></div>`;
+    return;
+  }
+
+  listEl.innerHTML = houses
+    .map((h) => {
+      const area = houseToArea.get(h.id);
+      const v = normalizeHouseViewing(h.viewing);
+      const { main: priceMain } = priceParts(h.price);
+      const subBits = [
+        area ? `所属 ${cleanDisplayTitle(area.name)}` : '',
+        v ? `已排：${formatViewingBadgeText(v)}` : '未排期'
+      ].filter(Boolean);
+      return `<button type="button" class="vq-house-opt ${h.id === selectedId ? 'active' : ''}" data-vq-house="${escapeHtml(h.id)}">
+        <span class="vq-opt-main">
+          <span class="vq-opt-title">${escapeHtml(cleanDisplayTitle(h.name))}</span>
+          <span class="vq-opt-sub">${escapeHtml(subBits.join(' · '))}</span>
+        </span>
+        ${priceMain ? `<span class="vq-opt-price">${priceMain.replace(/<[^>]+>/g, '')}</span>` : ''}
+      </button>`;
+    })
+    .join('');
+}
+
+function updateVqConflictHint() {
+  const hintEl = $('vqConflictHint');
+  if (!hintEl) return;
+  const houseId = $('vqHouseId')?.value || '';
+  const house = findPlace(houseId);
+  const date = ($('vqDate')?.value || '').trim();
+  const time = ($('vqTime')?.value || '').trim();
+  if (!house || !date || !time) {
+    hintEl.classList.add('hidden');
+    hintEl.textContent = '';
+    return;
+  }
+
+  const { houseToArea } = groupCommunityPlaces(state.store.places);
+  const probe = { ...house, viewing: { date, time, note: '' } };
+  const peers = state.store.places.filter((p) => {
+    if (!p || p.kind !== 'house' || p.id === house.id) return false;
+    if (isViewingArchived(p)) return false;
+    const pv = normalizeHouseViewing(p.viewing);
+    return pv && pv.date === date && Boolean(pv.time);
+  });
+
+  if (peers.length === 0) {
+    hintEl.classList.add('hidden');
+    return;
+  }
+
+  const combined = [...peers, probe].sort(
+    (a, b) => (parseTimeMinutes(normalizeHouseViewing(a.viewing)?.time) ?? 0) - (parseTimeMinutes(normalizeHouseViewing(b.viewing)?.time) ?? 0)
+  );
+  const idx = combined.findIndex((x) => x.id === house.id);
+  const checks = [];
+  if (idx > 0) checks.push({ neighbor: combined[idx - 1], tr: computeViewingTransfer(combined[idx - 1], probe, houseToArea) });
+  if (idx < combined.length - 1) checks.push({ neighbor: combined[idx + 1], tr: computeViewingTransfer(probe, combined[idx + 1], houseToArea) });
+
+  const conflictHit = checks.find((c) => c.tr?.conflict === 'clash') || checks.find((c) => c.tr?.conflict === 'tight');
+  if (!conflictHit) {
+    const sameHit = checks.find((c) => c.tr?.sameArea);
+    if (sameHit) {
+      const nv = normalizeHouseViewing(sameHit.neighbor.viewing);
+      hintEl.className = 'vq-conflict-hint';
+      hintEl.style.background = '#ecfdf5';
+      hintEl.style.color = '#065f46';
+      hintEl.style.boxShadow = 'inset 0 0 0 1px rgba(14,159,110,0.28)';
+      hintEl.textContent = `🏢 与同小区「${cleanDisplayTitle(sameHit.neighbor.name)}」（${nv?.time || ''}）同院顺路连看！`;
+      hintEl.classList.remove('hidden');
+      return;
+    }
+    hintEl.classList.add('hidden');
+    return;
+  }
+
+  hintEl.style.background = '';
+  hintEl.style.color = '';
+  hintEl.style.boxShadow = '';
+  hintEl.className = `vq-conflict-hint ${conflictHit.tr.conflict === 'clash' ? 'is-danger' : ''}`;
+  hintEl.textContent = `${conflictHit.tr.text}（相邻场次：${cleanDisplayTitle(conflictHit.neighbor.name)}）`;
+  hintEl.classList.remove('hidden');
+}
+
+function syncVqPresetsUI() {
+  const dVal = ($('vqDate')?.value || '').trim();
+  const tVal = ($('vqTime')?.value || '').trim();
+  const nVal = ($('vqNote')?.value || '').trim();
+  document.querySelectorAll('#vqDatePresets .hs-mini-pill').forEach((b) => {
+    const bd = b.dataset.vdate || '';
+    b.classList.toggle('active', bd ? bd === dVal : !dVal && Boolean(tVal || nVal));
+  });
+  document.querySelectorAll('#vqTimePresets .hs-mini-pill').forEach((b) => {
+    b.classList.toggle('active', Boolean(tVal) && b.dataset.vtime === tVal);
+  });
+  updateVqConflictHint();
+}
+
+function selectVqHouse(houseId) {
+  const h = findPlace(houseId);
+  if (!h || h.kind !== 'house') return;
+  $('vqHouseId').value = h.id;
+  const v = normalizeHouseViewing(h.viewing);
+  const tl = buildViewingTimelineGroups(state.store.places);
+  const defaultDate = tl.datedGroups[0]?.date || localDateStr(new Date(Date.now() + 86400000));
+  $('vqDate').value = v ? v.date : defaultDate;
+  $('vqTime').value = v ? v.time : '';
+  $('vqNote').value = v ? v.note : '';
+  $('btnVqClear')?.classList.toggle('hidden', !v);
+  renderVqTargetBanner(h);
+  if (state.vqMode === 'picker') {
+    $('vqPickerSection')?.classList.add('hidden');
+  }
+  syncVqPresetsUI();
+}
+
+function openViewingQuickModal(placeId = '') {
+  if (state.readonly) return;
+  renderViewingPresetControls('vqDatePresets', 'vqTimePresets');
+  const existing = placeId ? findPlace(placeId) : null;
+  if (existing && existing.kind === 'house') {
+    state.vqMode = 'direct';
+    $('viewingQuickTitle').textContent = normalizeHouseViewing(existing.viewing) ? '🕒 调整看房日程' : '📅 安排看房日程';
+    $('vqPickerSection')?.classList.add('hidden');
+    selectVqHouse(existing.id);
+  } else {
+    state.vqMode = 'picker';
+    $('viewingQuickTitle').textContent = '📅 添加看房日程';
+    $('vqHouseId').value = '';
+    $('vqSearchInput').value = '';
+    $('vqPickerSection')?.classList.remove('hidden');
+    $('vqTargetBanner')?.classList.add('hidden');
+    const tl = buildViewingTimelineGroups(state.store.places);
+    $('vqDate').value = tl.datedGroups[0]?.date || localDateStr(new Date(Date.now() + 86400000));
+    $('vqTime').value = '';
+    $('vqNote').value = '';
+    $('btnVqClear')?.classList.add('hidden');
+    renderVqHouseList('');
+    syncVqPresetsUI();
+  }
+  openModal('viewingQuickModal');
+  if (state.vqMode === 'picker') {
+    setTimeout(() => $('vqSearchInput')?.focus(), 60);
+  }
+}
+
 function setKindRadio(kind) {
   document.querySelectorAll('#kindSelector .kind-card').forEach((card) => {
     const match = card.dataset.kind === kind;
@@ -2246,13 +3106,15 @@ function setKindRadio(kind) {
   $('spotCategoryGroup')?.classList.toggle('hidden', kind !== 'spot');
   $('houseSourceGroup')?.classList.toggle('hidden', kind !== 'house');
   $('houseSpecsGroup')?.classList.toggle('hidden', kind !== 'house');
+  $('houseViewingGroup')?.classList.toggle('hidden', kind !== 'house');
   $('placeStatusGroup')?.classList.toggle('hidden', kind === 'spot');
 }
 
-function openAddModal(poi, forcedKind = null, forcedSpotCat = null, parentAreaId = '') {
+function openAddModal(poi, forcedKind = null, forcedSpotCat = null, parentAreaId = '', initialViewing = null) {
   if (state.readonly) return;
   state.spotCatTouched = Boolean(forcedSpotCat);
   state.sourceTouched = false;
+  state.statusTouched = false;
   state.modalCandidates = [];
   $('modalPoiPicker')?.classList.add('hidden');
   $('modalLocSearchWrap')?.classList.add('hidden');
@@ -2263,16 +3125,16 @@ function openAddModal(poi, forcedKind = null, forcedSpotCat = null, parentAreaId
   $('placeModalTitle').textContent = parentArea ? `在「${cleanDisplayTitle(parentArea.name)}」记一套房` : '添加到找房地图';
   $('placeId').value = '';
   $('placeAreaId').value = parentArea ? parentArea.id : '';
-  $('placeLng').value = String(poi.lng);
-  $('placeLat').value = String(poi.lat);
-  const addr = [poi.district, poi.address].filter(Boolean).join(' ');
+  $('placeLng').value = Number.isFinite(Number(poi?.lng)) ? String(poi.lng) : '';
+  $('placeLat').value = Number.isFinite(Number(poi?.lat)) ? String(poi.lat) : '';
+  const addr = [poi?.district, poi?.address].filter(Boolean).join(' ');
   $('placeAddress').value = addr;
   $('placeAddrHint').textContent = parentArea
     ? `所属小区：${cleanDisplayTitle(parentArea.name)}（地图上自动与该小区合并，不重影）`
     : addr
     ? `真实位置：${addr}`
     : '';
-  $('placeName').value = poi.name || '';
+  $('placeName').value = poi?.name || '';
   $('placePrice').value = '';
   $('placeLink').value = '';
   $('placeNotes').value = '';
@@ -2280,12 +3142,14 @@ function openAddModal(poi, forcedKind = null, forcedSpotCat = null, parentAreaId
   state.uploadingCount = 0;
   state.lastUploadSummary = '';
   renderModalImages();
-  const inferredCat = forcedSpotCat || inferSpotCategory({ name: poi.name, type: poi.type, address: addr });
+  const inferredCat = forcedSpotCat || inferSpotCategory({ name: poi?.name, type: poi?.type, address: addr });
   setSpotCategoryRadio(inferredCat);
   setHouseSourceValue('');
-  setModalStatusValue('');
+  const normV = normalizeHouseViewing(initialViewing);
+  setModalStatusValue(normV ? 'todo' : '');
   setModalHouseSpecs(null);
-  setKindRadio(forcedKind || guessDefaultKind(poi.name, poi.type));
+  setModalHouseViewing(normV);
+  setKindRadio(forcedKind || guessDefaultKind(poi?.name, poi?.type));
   openModal('placeModal');
 }
 
@@ -2295,6 +3159,7 @@ function openEditModal(placeId) {
   if (!p) return;
   state.spotCatTouched = true;
   state.sourceTouched = Boolean(p.source);
+  state.statusTouched = Boolean(p.status);
   state.modalCandidates = [];
   $('modalPoiPicker')?.classList.add('hidden');
   $('modalLocSearchWrap')?.classList.add('hidden');
@@ -2318,6 +3183,7 @@ function openEditModal(placeId) {
   setHouseSourceValue(inferHouseSource(p));
   setModalStatusValue(placeStatus(p));
   setModalHouseSpecs(p.specs || null);
+  setModalHouseViewing(p.viewing || null);
   setKindRadio(p.kind || 'area');
   openModal('placeModal');
 }
@@ -2456,7 +3322,9 @@ function showOverlayBanner(text, iconId = 'i-info') {
 
 function clearTemporaryMapLayers() {
   state.activeRoute = null;
+  state.activeViewingRoute = '';
   mapEngine?.clearCommuteRoute();
+  mapEngine?.clearViewingRoute();
   mapEngine?.clearRangeCircles();
   mapEngine?.clearSearchState();
   $('activeOverlayBar').classList.add('hidden');
@@ -3074,6 +3942,7 @@ function bindEvents() {
     if (!place || state.readonly) return;
     if (next && PLACE_STATUS[next]) place.status = next;
     else delete place.status;
+    updateCounts();
     renderPlaceList();
     refreshMap();
     renderPeek();
@@ -3133,8 +4002,173 @@ function bindEvents() {
   $('modalStatusSelector')?.addEventListener('click', (e) => {
     const chip = e.target.closest('.spot-cat-chip');
     if (!chip) return;
+    state.statusTouched = true;
     const next = chip.dataset.st === state.modalStatus ? '' : chip.dataset.st;
     setModalStatusValue(next);
+  });
+
+  // 弹窗内看房日程控件与快速排期弹窗交互
+  renderViewingPresetControls('viewingDatePresets', 'viewingTimePresets');
+  $('viewingDate')?.addEventListener('input', () => {
+    syncModalViewingUI();
+    maybeDefaultModalStatusToTodo();
+  });
+  $('viewingTime')?.addEventListener('input', () => {
+    syncModalViewingUI();
+    maybeDefaultModalStatusToTodo();
+  });
+  $('viewingNote')?.addEventListener('input', () => {
+    syncModalViewingUI();
+    maybeDefaultModalStatusToTodo();
+  });
+  $('viewingDatePresets')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-vdate]');
+    if (!btn) return;
+    $('viewingDate').value = btn.dataset.vdate || '';
+    syncModalViewingUI();
+    maybeDefaultModalStatusToTodo();
+  });
+  $('viewingTimePresets')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-vtime]');
+    if (!btn) return;
+    const cur = ($('viewingTime').value || '').trim();
+    $('viewingTime').value = cur === btn.dataset.vtime ? '' : btn.dataset.vtime;
+    syncModalViewingUI();
+    maybeDefaultModalStatusToTodo();
+  });
+  $('btnViewingTimeTbd')?.addEventListener('click', () => {
+    $('viewingTime').value = '';
+    syncModalViewingUI();
+  });
+  $('btnClearModalViewing')?.addEventListener('click', () => {
+    setModalHouseViewing(null);
+  });
+
+  // 快速排期 / 从已有房源添加看房日程弹窗（#viewingQuickModal）
+  $('vqSearchInput')?.addEventListener('input', () => {
+    renderVqHouseList($('vqSearchInput').value);
+  });
+  $('vqHouseList')?.addEventListener('click', (e) => {
+    const opt = e.target.closest('[data-vq-house]');
+    if (!opt) return;
+    selectVqHouse(opt.dataset.vqHouse);
+  });
+  $('vqTargetBanner')?.addEventListener('click', (e) => {
+    if (e.target.closest('#btnVqSwitchHouse')) {
+      $('vqHouseId').value = '';
+      $('vqTargetBanner').classList.add('hidden');
+      $('vqPickerSection').classList.remove('hidden');
+      renderVqHouseList($('vqSearchInput').value);
+      $('vqConflictHint')?.classList.add('hidden');
+      setTimeout(() => $('vqSearchInput')?.focus(), 40);
+      return;
+    }
+    if (e.target.closest('#btnVqOpenFullEdit')) {
+      const hid = $('vqHouseId').value;
+      closeModal('viewingQuickModal');
+      if (hid) openEditModal(hid);
+    }
+  });
+  $('vqDate')?.addEventListener('input', syncVqPresetsUI);
+  $('vqTime')?.addEventListener('input', syncVqPresetsUI);
+  $('vqNote')?.addEventListener('input', syncVqPresetsUI);
+  $('vqDatePresets')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-vdate]');
+    if (!btn) return;
+    $('vqDate').value = btn.dataset.vdate || '';
+    syncVqPresetsUI();
+  });
+  $('vqTimePresets')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-vtime]');
+    if (!btn) return;
+    const cur = ($('vqTime').value || '').trim();
+    $('vqTime').value = cur === btn.dataset.vtime ? '' : btn.dataset.vtime;
+    syncVqPresetsUI();
+  });
+  $('btnVqTimeTbd')?.addEventListener('click', () => {
+    $('vqTime').value = '';
+    syncVqPresetsUI();
+  });
+  $('btnVqCreateNewHouse')?.addEventListener('click', () => {
+    const draftViewing = normalizeHouseViewing({
+      date: $('vqDate')?.value || localDateStr(new Date(Date.now() + 86400000)),
+      time: $('vqTime')?.value || '',
+      note: $('vqNote')?.value || '',
+      scheduled: true
+    });
+    closeModal('viewingQuickModal');
+    const savedAreaCands = state.store.places
+      .filter((p) => p.kind === 'area' && Number.isFinite(Number(p.lng)))
+      .slice(0, 8)
+      .map((a) => ({
+        isExistingArea: true,
+        areaId: a.id,
+        name: cleanDisplayTitle(a.name),
+        address: a.address || '',
+        district: '',
+        lng: Number(a.lng),
+        lat: Number(a.lat)
+      }));
+    const firstArea = savedAreaCands[0] || null;
+    openAddModal(
+      firstArea ? { name: `${firstArea.name} · `, address: firstArea.address, lng: firstArea.lng, lat: firstArea.lat } : { name: '', lng: NaN, lat: NaN },
+      'house',
+      null,
+      firstArea?.areaId || '',
+      draftViewing
+    );
+    renderModalPoiCandidates(savedAreaCands, firstArea ? 0 : -1);
+    $('placeModalTitle').textContent = '📅 新建房源并安排看房日程';
+  });
+  $('btnVqClear')?.addEventListener('click', async () => {
+    if (state.readonly) return;
+    const hid = $('vqHouseId').value;
+    const house = findPlace(hid);
+    if (!house) return;
+    delete house.viewing;
+    closeModal('viewingQuickModal');
+    refreshAll();
+    await persistStore();
+    showToast(`已清除「${cleanDisplayTitle(house.name)}」的看房日程`);
+  });
+  $('viewingQuickForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (state.readonly) return;
+    const hid = $('vqHouseId').value;
+    const house = findPlace(hid);
+    if (!house || house.kind !== 'house') {
+      $('vqPickerSection')?.classList.remove('hidden');
+      $('vqSearchInput')?.focus();
+      showToast('请先从列表中点选一套要排期的房源', { type: 'error' });
+      return;
+    }
+    const rawDate = ($('vqDate').value || '').trim();
+    const rawTime = ($('vqTime').value || '').trim();
+    const rawNote = ($('vqNote').value || '').trim();
+    const nextViewing = normalizeHouseViewing({
+      date: rawDate,
+      time: rawTime,
+      note: rawNote || (!rawDate && !rawTime ? '待敲定具体看房时间' : '')
+    });
+    if (!nextViewing) {
+      showToast('请至少填写约看日期、具体钟点或接头备注', { type: 'error' });
+      return;
+    }
+    house.viewing = nextViewing;
+    if (!placeStatus(house)) {
+      house.status = 'todo';
+    }
+    closeModal('viewingQuickModal');
+    state.selectedId = house.id;
+    state.selectedClusterId = null;
+    refreshAll();
+    if (state.activeViewingRoute) {
+      const routeDate = state.activeViewingRoute;
+      state.activeViewingRoute = '';
+      drawTimelineRouteOnMap(routeDate);
+    }
+    await persistStore();
+    showToast(`已排入看房日程：${formatViewingBadgeText(nextViewing)}`, { type: 'success' });
   });
   $('specLayout')?.addEventListener('input', () => syncHouseSpecsUI());
   $('specLayoutPresets')?.addEventListener('click', (e) => {
@@ -3409,8 +4443,12 @@ function bindEvents() {
       kind === 'house'
         ? state.modalSource || inferHouseSource({ link, notes: $('placeNotes').value.trim() })
         : '';
-    const selectedStatus = kind !== 'spot' && PLACE_STATUS[state.modalStatus] ? state.modalStatus : '';
     const houseSpecs = kind === 'house' ? collectModalHouseSpecs() : null;
+    const houseViewing = kind === 'house' ? collectModalHouseViewing() : null;
+    let selectedStatus = kind !== 'spot' && PLACE_STATUS[state.modalStatus] ? state.modalStatus : '';
+    if (houseViewing && !selectedStatus && !state.statusTouched) {
+      selectedStatus = 'todo';
+    }
 
     const item = {
       name: cleanedName,
@@ -3420,6 +4458,7 @@ function bindEvents() {
       ...(selectedStatus ? { status: selectedStatus } : {}),
       ...(selectedSpotCat ? { spotCategory: selectedSpotCat } : {}),
       ...(houseSpecs ? { specs: houseSpecs } : {}),
+      ...(houseViewing ? { viewing: houseViewing } : {}),
       ...(cleanImages.length > 0 ? { images: cleanImages } : {}),
       price: $('placePrice').value.trim(),
       link,
@@ -3448,6 +4487,7 @@ function bindEvents() {
       if (!selectedSource) delete existing.source;
       if (!selectedStatus) delete existing.status;
       if (!houseSpecs) delete existing.specs;
+      if (!houseViewing) delete existing.viewing;
       if (cleanImages.length === 0) delete existing.images;
       if (kind === 'spot') {
         existing.commute = null;
@@ -3475,7 +4515,8 @@ function bindEvents() {
     closeModal('placeModal');
     state.selectedId = targetId;
     state.selectedClusterId = null;
-    if (state.filterKind !== 'all' && state.filterKind !== kind) {
+    const stayOnTimeline = state.filterKind === 'timeline' && kind === 'house' && Boolean(houseViewing);
+    if (!stayOnTimeline && state.filterKind !== 'all' && state.filterKind !== kind) {
       state.filterKind = 'all';
       document.querySelectorAll('#kindFilterBar .filter-pill').forEach((b) => b.classList.toggle('active', b.dataset.kind === 'all'));
     }
@@ -3558,6 +4599,39 @@ function bindEvents() {
         renderPlaceList();
         return;
       }
+      if (action === 'toggle-tl-archived') {
+        state.showTimelineArchived = !state.showTimelineArchived;
+        lsSet(LS_KEYS.showTlArchived, state.showTimelineArchived ? '1' : '0');
+        renderPlaceList();
+        return;
+      }
+      if (action === 'open-viewing-picker') {
+        openViewingQuickModal('');
+        return;
+      }
+      if (action === 'draw-timeline-route') {
+        drawTimelineRouteOnMap(actionEl.dataset.date || 'all');
+        return;
+      }
+      if (action === 'toggle-tl-note') {
+        const nid = actionEl.dataset.id;
+        if (!nid) return;
+        if (state.expandedTlNotes.has(nid)) state.expandedTlNotes.delete(nid);
+        else state.expandedTlNotes.add(nid);
+        renderPlaceList();
+        return;
+      }
+      if (action === 'focus-timeline-area') {
+        const areaId = actionEl.dataset.areaId;
+        const houseId = actionEl.dataset.id;
+        const area = findPlace(areaId) || findPlace(houseId);
+        if (area) {
+          selectPlace(houseId || area.id, { pan: false, from: 'list' });
+          mapEngine?.panTo(area.lng, area.lat, 16);
+          if (mqMobile.matches) setSheet('peek');
+        }
+        return;
+      }
       if (action === 'cluster-gallery') {
         const grp = clusterMembers(actionEl.dataset.clusterId);
         if (!grp) return;
@@ -3595,6 +4669,28 @@ function bindEvents() {
         return;
       }
 
+      if (action === 'jump-to-timeline') {
+        jumpToTimelineStop(id);
+        return;
+      }
+
+      if (action === 'jump-to-house-in-list') {
+        jumpToHouseInList(id);
+        return;
+      }
+
+      if (action === 'locate-on-map') {
+        selectPlace(id, { pan: false, from: 'list' });
+        mapEngine?.panTo(place.lng, place.lat, 16);
+        if (mqMobile.matches) setSheet('peek');
+        return;
+      }
+
+      if (!state.readonly && action === 'quick-schedule') {
+        openViewingQuickModal(id);
+        return;
+      }
+
       if (action === 'open-status-menu') {
         if (state.readonly) return;
         openStatusPopover(actionEl, id);
@@ -3603,6 +4699,8 @@ function bindEvents() {
 
       if (action === 'draw-ebike' || action === 'draw-bike' || action === 'draw-transit') {
         const mode = action === 'draw-ebike' ? 'ebike' : action === 'draw-bike' ? 'cycling' : 'transit';
+        state.activeViewingRoute = '';
+        mapEngine?.clearViewingRoute();
         const ok = mapEngine?.drawCommuteRoute(place.commute, mode, { startColor: kindColor });
         if (!ok) return showToast('暂无这条路线的数据');
         state.activeRoute = `${id}:${mode}`;
@@ -3666,13 +4764,13 @@ function bindEvents() {
   });
 
   listEl.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && e.target.matches('.place-card')) selectPlace(e.target.dataset.placeId);
+    if (e.key === 'Enter' && e.target.matches('.place-card, .tl-stop-card')) selectPlace(e.target.dataset.placeId);
     if (e.key === 'Enter' && e.target.matches('.house-row')) e.target.querySelector('.hr-main')?.click();
   });
 
   // 卡片 & 小区分组 ↔ 地图 hover 双向联动
   listEl.addEventListener('mouseover', (e) => {
-    const card = e.target.closest('.place-card, .house-row');
+    const card = e.target.closest('.place-card, .house-row, .tl-stop-card');
     if (card) {
       setHover(card.dataset.placeId);
       return;
@@ -3804,6 +4902,9 @@ function bindEvents() {
           ...(typeof p.status === 'string' && PLACE_STATUS[p.status] ? { status: p.status } : {}),
           ...(p.kind === 'spot' && typeof p.spotCategory === 'string' && SPOT_CATEGORIES[p.spotCategory]
             ? { spotCategory: p.spotCategory }
+            : {}),
+          ...(p.kind === 'house' && normalizeHouseViewing(p.viewing)
+            ? { viewing: normalizeHouseViewing(p.viewing) }
             : {}),
           ...(Array.isArray(p.images) && p.images.some(isValidImgName)
             ? { images: p.images.filter(isValidImgName) }

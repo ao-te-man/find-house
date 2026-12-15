@@ -1009,18 +1009,42 @@ body.is-resizing {
 .filter-pills {
   display: flex;
   width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.filter-pills::-webkit-scrollbar {
+  display: none;
 }
 
 .filter-pill {
-  flex: 1;
-  padding: 0 6px;
+  flex: 1 0 auto;
+  min-width: 0;
+  padding: 0 5px;
+  gap: 3.5px;
+  font-size: 12px;
 }
 
 .filter-pill .count {
   color: var(--ink-3);
   font-weight: 500;
-  font-size: 11.5px;
-  margin-left: 1px;
+  font-size: 11px;
+  margin-left: 0.5px;
+}
+
+.filter-pill.is-timeline-pill.has-upcoming .count {
+  padding: 0 5px;
+  height: 16px;
+  line-height: 16px;
+  border-radius: 999px;
+  background: var(--kind-house-soft);
+  color: var(--kind-house-ink);
+  font-weight: 700;
+}
+
+.filter-pill.is-timeline-pill.active.has-upcoming .count {
+  background: var(--kind-house);
+  color: #fff;
 }
 
 .filter-pill.active .count {
@@ -1959,6 +1983,863 @@ body.is-resizing {
 .hr-detail .pc-footer {
   padding-top: 6px;
   min-height: 0;
+}
+
+/* ==================== 看房日程（Viewing Timeline）与双向联动组件 ==================== */
+.place-list.is-timeline-view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* 顶部日程统计与操作栏 */
+.tl-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 11px 13px;
+  border-radius: var(--r-card);
+  background: var(--surface);
+  box-shadow: var(--e-1);
+}
+
+.tl-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.tl-stats b {
+  font-weight: 700;
+  color: var(--ink-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-stat-sep {
+  color: var(--ink-4);
+}
+
+.tl-stat-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: #fffbeb;
+  color: #b45309;
+  box-shadow: inset 0 0 0 1px rgba(217, 119, 6, 0.3);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.tl-toolbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.tl-route-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--kind-house-ink);
+  background: var(--kind-house-soft);
+  box-shadow: inset 0 0 0 1px rgba(14, 159, 110, 0.24);
+  white-space: nowrap;
+  transition: background var(--d-fast), color var(--d-fast), box-shadow var(--d-fast);
+}
+
+.tl-route-btn:hover {
+  background: #d7f2e6;
+}
+
+.tl-route-btn.is-active {
+  background: var(--kind-house);
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(14, 159, 110, 0.28);
+}
+
+/* 日期分组与时间轴导轨 */
+.tl-day-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tl-day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 2px 2px 0;
+}
+
+.tl-day-title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.tl-day-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--kind-house);
+  box-shadow: 0 0 0 3px rgba(14, 159, 110, 0.16);
+  flex-shrink: 0;
+}
+
+.tl-day-dot.is-undated {
+  background: #6366f1;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15);
+}
+
+.tl-day-dot.is-archived {
+  background: var(--ink-3);
+  box-shadow: none;
+}
+
+.tl-day-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink-1);
+}
+
+.tl-day-count {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7.5px;
+  border-radius: 999px;
+  background: var(--canvas-2);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-rail {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding-left: 16px;
+}
+
+.tl-rail::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 18px;
+  bottom: 18px;
+  width: 1.5px;
+  background: linear-gradient(180deg, rgba(14, 159, 110, 0.34), rgba(14, 159, 110, 0.14));
+  border-radius: 2px;
+}
+
+.tl-rail.is-undated::before {
+  background: rgba(99, 102, 241, 0.22);
+}
+
+.tl-rail.is-archived::before {
+  background: var(--hairline-strong);
+}
+
+.tl-untimed-divider {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  margin: 8px 0 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: #fffbeb;
+  color: #b45309;
+  box-shadow: inset 0 0 0 1px rgba(217, 119, 6, 0.25);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+/* 相邻两场之间的智能转场 & 时间冲突连接条 */
+.tl-connector {
+  position: relative;
+  padding: 7px 0 7px 2px;
+  display: flex;
+  align-items: center;
+}
+
+.tl-connector::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin-top: -2.5px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 1.5px rgba(14, 159, 110, 0.45);
+}
+
+.tl-conn-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-conn-pill.tone-same {
+  background: #f3faf7;
+  color: #0f6b4c;
+  box-shadow: inset 0 0 0 1px rgba(14, 159, 110, 0.2);
+}
+
+.tl-conn-pill.tone-fast {
+  background: #ecfdf5;
+  color: #065f46;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.32);
+}
+
+.tl-conn-pill.tone-warn {
+  border-radius: 10px;
+  background: #fffbeb;
+  color: #b45309;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1.2px rgba(217, 119, 6, 0.38);
+}
+
+.tl-conn-pill.tone-danger {
+  border-radius: 10px;
+  background: #fff1f2;
+  color: #be123c;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1.3px rgba(225, 29, 72, 0.45);
+}
+
+/* 时间轴单站深度关联房源卡 */
+.tl-stop-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px 14px 11px;
+  border-radius: var(--r-card);
+  background: var(--surface);
+  box-shadow: var(--e-1);
+  transition: box-shadow var(--d-mid) var(--ease), transform var(--d-mid) var(--ease);
+}
+
+.tl-stop-card + .tl-stop-card {
+  margin-top: 10px;
+}
+
+.tl-stop-card::before {
+  content: "";
+  position: absolute;
+  left: -16px;
+  top: 20px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 2.2px var(--kind-house);
+}
+
+.tl-stop-card.is-untimed::before {
+  box-shadow: 0 0 0 2.2px #d97706;
+}
+
+.tl-stop-card.is-undated::before {
+  box-shadow: 0 0 0 2.2px #6366f1;
+}
+
+.tl-stop-card.st-muted {
+  opacity: 0.76;
+  background: #f8f9fa;
+}
+
+.tl-stop-card:hover,
+.tl-stop-card.is-hover {
+  box-shadow: var(--e-2);
+}
+
+.tl-stop-card.selected {
+  box-shadow: 0 0 0 1.6px var(--kind-house), 0 10px 28px -10px rgba(14, 159, 110, 0.42);
+}
+
+.tl-stop-card.is-flash {
+  animation: tl-flash-ring 1.5s var(--ease);
+}
+
+@keyframes tl-flash-ring {
+  0%,
+  35% {
+    box-shadow: 0 0 0 2.5px var(--accent), 0 0 0 7px rgba(47, 107, 255, 0.2);
+  }
+  100% {
+    box-shadow: var(--e-1);
+  }
+}
+
+.tl-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.tl-card-top-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tl-card-top-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.tl-time-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  background: var(--ink-1);
+  color: #fff;
+  white-space: nowrap;
+  transition: transform var(--d-fast), filter var(--d-fast);
+}
+
+button.tl-time-badge:hover {
+  filter: brightness(1.12);
+  transform: translateY(-0.5px);
+}
+
+.tl-time-badge .tl-stop-num {
+  font-size: 12px;
+  opacity: 0.86;
+  font-weight: 600;
+}
+
+.tl-time-badge.is-tbd {
+  background: #fffbeb;
+  color: #b45309;
+  font-size: 12px;
+  font-weight: 650;
+  box-shadow: inset 0 0 0 1px rgba(217, 119, 6, 0.34);
+}
+
+.tl-time-badge.is-anytime {
+  background: #eef2ff;
+  color: #4338ca;
+  font-size: 12px;
+  font-weight: 650;
+  box-shadow: inset 0 0 0 1px rgba(79, 70, 229, 0.28);
+}
+
+.tl-area-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 23px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--kind-area-soft);
+  color: var(--kind-area-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: filter var(--d-fast);
+}
+
+.tl-area-pill:hover {
+  filter: brightness(0.96);
+}
+
+.tl-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tl-house-title {
+  font-size: 14.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--ink-1);
+  overflow-wrap: anywhere;
+}
+
+/* 约看接头备注高亮条 */
+.tl-meeting-note {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(14, 159, 110, 0.075);
+  box-shadow: inset 2.5px 0 0 var(--kind-house);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #0b5d42;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.tl-meeting-note.is-tbd {
+  background: rgba(217, 119, 6, 0.08);
+  box-shadow: inset 2.5px 0 0 #d97706;
+  color: #92400e;
+}
+
+.tl-meeting-edit {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: inherit;
+  opacity: 0.72;
+  white-space: nowrap;
+}
+
+.tl-meeting-edit:hover {
+  opacity: 1;
+  text-decoration: underline;
+}
+
+/* 完整房源笔记与 🚨 / ⚠️ 避雷高亮 */
+.tl-notes-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tl-notes {
+  font-size: 12.5px;
+  color: var(--ink-2);
+  line-height: 1.58;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 0.5px var(--hairline-strong);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.tl-note-danger {
+  display: inline;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #ffe4e6;
+  color: #be123c;
+  font-weight: 600;
+}
+
+.tl-note-warn {
+  display: inline;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #fef3c7;
+  color: #b45309;
+  font-weight: 600;
+}
+
+.tl-notes-toggle {
+  align-self: flex-start;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+  padding: 1px 4px;
+}
+
+.tl-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 0.5px solid var(--hairline);
+}
+
+.tl-footer-left,
+.tl-footer-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.tl-footer-right {
+  margin-left: auto;
+}
+
+/* 常规房源卡与小区对比行上的「约看日程徽章」 */
+.viewing-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  height: 21px;
+  padding: 0 7.5px;
+  border-radius: 6px;
+  background: #ecfdf5;
+  color: #065f46;
+  box-shadow: inset 0 0 0 1px rgba(14, 159, 110, 0.28);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background var(--d-fast), transform var(--d-fast);
+}
+
+.viewing-badge:hover {
+  background: #d1fae5;
+  transform: translateY(-0.5px);
+}
+
+.viewing-badge.is-tbd {
+  background: #fffbeb;
+  color: #b45309;
+  box-shadow: inset 0 0 0 1px rgba(217, 119, 6, 0.3);
+}
+
+.hr-specs .viewing-badge {
+  height: 19px;
+  padding: 0 6.5px;
+  font-size: 11px;
+}
+
+/* 弹窗内「看房日程安排」面板与「快速排期」弹窗 */
+.house-viewing-box {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 13px;
+  border-radius: 13px;
+  background: rgba(236, 253, 245, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(14, 159, 110, 0.18);
+}
+
+.house-viewing-box .form-group input {
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgba(17, 17, 26, 0.1);
+}
+
+.house-viewing-box .form-group input:focus {
+  box-shadow: inset 0 0 0 1.5px var(--kind-house), 0 0 0 3px rgba(14, 159, 110, 0.14);
+}
+
+.hv-datetime-row {
+  display: grid;
+  grid-template-columns: 1.1fr 0.9fr;
+  gap: 10px;
+  align-items: end;
+}
+
+.hv-inline-link {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--accent);
+  padding: 0 4px;
+  border-radius: 5px;
+}
+
+.hv-inline-link:hover {
+  background: var(--accent-soft);
+}
+
+.inline-clear-btn {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--danger);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(229, 72, 77, 0.08);
+}
+
+.inline-clear-btn:hover {
+  background: rgba(229, 72, 77, 0.15);
+}
+
+.vq-picker-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.vq-picker-section input[type="text"] {
+  border: none;
+  border-radius: var(--r-ctrl);
+  padding: 8px 11px;
+  background: var(--canvas);
+  font-size: 13px;
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+
+.vq-picker-section input[type="text"]:focus {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 3px var(--accent-soft);
+}
+
+.vq-house-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 196px;
+  overflow-y: auto;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--canvas);
+}
+
+.vq-house-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--surface);
+  text-align: left;
+  box-shadow: inset 0 0 0 0.5px var(--hairline);
+  transition: background var(--d-fast), box-shadow var(--d-fast);
+}
+
+.vq-house-opt:hover {
+  background: #f5f8ff;
+}
+
+.vq-house-opt.active {
+  background: var(--kind-house-soft);
+  box-shadow: inset 0 0 0 1.5px var(--kind-house);
+}
+
+.vq-opt-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.vq-opt-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vq-opt-sub {
+  font-size: 11px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vq-opt-price {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.vq-target-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+
+.vq-target-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vq-target-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vq-target-meta {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.vq-conflict-hint {
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 600;
+  background: #fffbeb;
+  color: #b45309;
+  box-shadow: inset 0 0 0 1px rgba(217, 119, 6, 0.35);
+}
+
+.vq-conflict-hint.is-danger {
+  background: #fff1f2;
+  color: #be123c;
+  box-shadow: inset 0 0 0 1px rgba(225, 29, 72, 0.4);
+}
+
+.modal-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.is-danger-ghost {
+  color: var(--danger);
+}
+
+.is-danger-ghost:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* 地图上的看房动线编号堆叠气泡卡 */
+.viewing-route-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  user-select: none;
+}
+
+.vrs-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.94);
+  -webkit-backdrop-filter: saturate(180%) blur(14px);
+  backdrop-filter: saturate(180%) blur(14px);
+  box-shadow: var(--e-2), 0 0 0 1px rgba(14, 159, 110, 0.28);
+}
+
+.vrs-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 23px;
+  padding: 0 7px 0 5px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  color: var(--ink-1);
+  white-space: nowrap;
+  transition: background var(--d-fast);
+}
+
+.vrs-row:hover {
+  background: var(--kind-house-soft);
+}
+
+.vrs-num {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--kind-house-ink);
+  line-height: 1;
+}
+
+.vrs-time {
+  font-weight: 700;
+  color: var(--ink-1);
+  font-size: 11.5px;
+}
+
+.vrs-row.is-untimed .vrs-num,
+.vrs-row.is-untimed .vrs-time {
+  color: #b45309;
+}
+
+.vrs-row.is-warn {
+  background: #fffbeb;
+}
+
+.vrs-row.is-danger {
+  background: #fff1f2;
+}
+
+.vrs-row.is-danger .vrs-num,
+.vrs-row.is-danger .vrs-time {
+  color: #be123c;
+}
+
+.vrs-title {
+  font-weight: 500;
+  color: var(--ink-2);
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vrs-stem {
+  width: 2px;
+  height: 6px;
+  background: var(--kind-house);
+}
+
+.vrs-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--kind-house);
+  box-shadow: 0 0 0 2.5px #fff, 0 2px 5px rgba(17, 17, 26, 0.28);
 }
 
 /* ==================== Place list & cards ==================== */
@@ -4673,8 +5554,13 @@ body:not(.is-readonly) .visitor-only {
   }
 
   .filter-pill {
-    padding: 0 4px;
-    font-size: 12px;
+    padding: 0 3.5px;
+    font-size: 11.5px;
+    gap: 2px;
+  }
+
+  .hv-datetime-row {
+    grid-template-columns: 1fr 1fr;
   }
 
   .filter-pill .i {
