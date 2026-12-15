@@ -1025,6 +1025,10 @@ body.is-resizing {
   font-size: 12px;
 }
 
+.fp-desk {
+  font-style: normal;
+}
+
 .filter-pill .count {
   color: var(--ink-3);
   font-weight: 500;
@@ -5553,10 +5557,19 @@ body:not(.is-readonly) .visitor-only {
     padding: 10px 16px 8px;
   }
 
+  .filter-pills {
+    overflow-x: hidden;
+  }
+
   .filter-pill {
-    padding: 0 3.5px;
-    font-size: 11.5px;
-    gap: 2px;
+    flex: 1 1 0;
+    padding: 0 2px;
+    font-size: 12px;
+    gap: 2.5px;
+  }
+
+  .fp-desk {
+    display: none;
   }
 
   .hv-datetime-row {

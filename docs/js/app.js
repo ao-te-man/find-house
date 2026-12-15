@@ -4554,6 +4554,7 @@ function bindEvents() {
     renderSpotSubFilter();
     renderPlaceList();
     refreshMap();
+    if (mqMobile.matches && state.sheet === 'peek') setSheet('half');
   });
 
   $('spotSubFilterBar').addEventListener('click', (e) => {

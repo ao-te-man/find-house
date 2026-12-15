@@ -1,6 +1,6 @@
 {
   "readonly": true,
-  "staticBuildAt": "2026-12-15T12:31:58.217Z",
+  "staticBuildAt": "2026-12-15T14:36:16.990Z",
   "settings": {
     "city": "深圳",
     "jsKey": "61498b187abc2d9b95a8a3adf034e7ca",
@@ -16,7 +16,7 @@
     "feishuDocUrl": "https://my.feishu.cn/docx/Ls88dzPstoD33Cx5H8kc1pMEnzc",
     "hideEliminated": false,
     "radarRadius": 500,
-    "sidebarWidth": "1053.6953125px"
+    "sidebarWidth": "48vw"
   },
   "company": {
     "id": "company_penguin_yunhai3",
@@ -19372,7 +19372,7 @@
       "source": "internal",
       "price": "3200 66物业费",
       "link": "https://bbs.woa.com/forum/19445/thread/view/839005",
-      "notes": "📅 今晚(12-15 周二)实地看房 · 司内 howietang(汤厚颖 · 基础技术产品部) 业主直租无中介费 · 押一付一，民水民电通燃气，紧邻大仟里/坪洲D口步行6分(481m) + 电驴20分双模通勤 · ⚠️【今晚现场4个必查&谈价底牌】① 桌面实测：看冰箱旁白色矮电视柜能否挪开腾出 ≥1.2m 宽位置摆电脑+外接显示器桌；② 隔音实测：敲分户墙+关门窗听走廊与码头路噪音（小红书提过墙体隔音一般，测语音输入是否漏音）；③ 确认几楼（避开顶层）+开花洒空调测水压制冷；④ 谈价与档期：贝壳同小区27㎡真实成交价为 3000/月，确认能否接上你 1.10 左右起租、住半年能否签6个月或合同写明自行找人转租不扣押金，满意可诚心往 3000-3050 刀",
+      "notes": "司内 howietang(汤厚颖) 业主直租（长租可小刀）· 12-14下午刚顶帖随时住 · 押一付一，民水民电通燃气，紧邻大仟里/坪洲D口步行6分 · 原自如风精装大阳台留白足可放1.2m+电脑桌",
       "address": "宝安区 码头路104碧湾雅园A号",
       "lng": 113.869675,
       "lat": 22.565022,
@@ -21201,25 +21201,7 @@
             }
           ]
         }
-      },
-      "status": "todo",
-      "specs": {
-        "layout": "单间",
-        "roomArea": "27㎡",
-        "elevator": "lift",
-        "utilities": "civil",
-        "lease": "押一付一 · 业主直租(长租可刀)",
-        "tags": [
-          "balcony",
-          "gas"
-        ]
-      },
-      "viewing": {
-        "date": "2026-12-15",
-        "time": "21:00",
-        "note": "今晚(周二)实地看房 · 司内业主 howietang(汤厚颖) · 码头路104号(坪洲D口步行6分/大仟里旁)"
-      },
-      "updatedAt": 1797337918144
+      }
     },
     {
       "id": "place_mxno12el_3095e",
