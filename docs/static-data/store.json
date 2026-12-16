@@ -1,6 +1,6 @@
 {
   "readonly": true,
-  "staticBuildAt": "2026-12-16T14:19:20.313Z",
+  "staticBuildAt": "2026-12-16T14:35:36.059Z",
   "settings": {
     "city": "深圳",
     "jsKey": "61498b187abc2d9b95a8a3adf034e7ca",
@@ -27936,7 +27936,7 @@
       "source": "xhs",
       "price": "3400 150管理费 100网费",
       "link": "https://www.xiaohongshu.com/explore/6b1ccdb20000000009018a09?xsec_token=ABE4sCtwqJnIX08f6T7NCoImsUiTGCNyDdZbLsZ7C8O6E=&xsec_source=pc_chat",
-      "notes": "💬 12-16 13:24 回复“还在呢，这周末在可以去看” · @Mannel 个人原价转租（月底可搬，27.3.20到期后与房东续租）· 民水民电 · 押二付一 · 10楼东南向早上很亮 · 边户多一扇明卫窗，帖主实住反馈隔音挺好 · 宠物友好 · 随时可看房",
+      "notes": "🔒 【12-16 已转租出去】 · 💬 12-16 13:24 回复“还在呢，这周末在可以去看” · @Mannel 个人原价转租（月底可搬，27.3.20到期后与房东续租）· 民水民电 · 押二付一 · 10楼东南向早上很亮 · 边户多一扇明卫窗，帖主实住反馈隔音挺好 · 宠物友好 · 随时可看房",
       "address": "宝安区 新安六路与兴业路交汇处",
       "lng": 113.870327,
       "lat": 22.560536,
@@ -29852,8 +29852,8 @@
       "images": [
         "a83d42b6b2eb9a59.jpg"
       ],
-      "status": "contact",
-      "updatedAt": 1797403824988
+      "status": "rented",
+      "updatedAt": 1797431735985
     },
     {
       "id": "place_mxno12el_j8bcn",
