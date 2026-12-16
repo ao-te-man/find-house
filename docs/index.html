@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="深圳找房" />
   <title>深圳找房极简地图</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8F%A0%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./css/styles.css?v=20261216a" />
+  <link rel="stylesheet" href="./css/styles.css?v=20261216b" />
 </head>
 <body class="mode-pending">
   <div id="app" class="app-shell">
@@ -142,6 +142,11 @@
             <input type="checkbox" id="chkToggleMetro" checked />
             <span class="switch" aria-hidden="true"></span>
           </label>
+          <label class="glass-pill metro-toggle flight-toggle" title="显示 / 隐藏深圳宝安机场起降航道、实测航班轨迹与东跑道低空噪音带">
+            <span class="i" aria-hidden="true">✈️</span><span>航道</span>
+            <input type="checkbox" id="chkToggleFlight" />
+            <span class="switch" aria-hidden="true"></span>
+          </label>
           <button id="btnToggleFeishuTop" class="glass-pill feishu-toggle-btn" title="在屏幕右侧展开/收起找房飞书文档">
             <span>飞书文档</span>
           </button>
@@ -166,6 +171,15 @@
         <button id="btnSaveCurrentView" class="map-ctrl-btn owner-only" title="把当前地图缩放和中心保存为每次打开时的默认画面">
           <span class="ctrl-btn-label">设为默认</span>
         </button>
+      </div>
+
+      <!-- 飞机航道图例与实时航班增采条（仅开启「航道」开关时显示在地图左上角） -->
+      <div id="flightLegendBar" class="flight-legend-bar glass hidden">
+        <span class="fl-item"><i class="fl-line is-arr"></i>降落进近</span>
+        <span class="fl-item"><i class="fl-line is-dep"></i>起飞离场</span>
+        <span class="fl-item"><i class="fl-band"></i>东跑道低空噪音带</span>
+        <span id="flightStatsText" class="fl-stats"></span>
+        <button type="button" id="btnCollectLiveFlights" class="fl-collect-btn owner-only" title="从公开 ADS-B 雷达抓取当前深圳上空正在起降的真飞机轨迹并叠加保存">抓实时航班</button>
       </div>
 
       <!-- 路线 / 范围圈清理条 -->
@@ -588,6 +602,6 @@
   <!-- 看房标记一键选择菜单（点任意卡片上的「标记」直接弹出，免循环盲点） -->
   <div id="statusPopover" class="status-popover glass hidden" role="menu" aria-label="选择看房状态"></div>
 
-  <script type="module" src="./js/app.js?v=20261216a"></script>
+  <script type="module" src="./js/app.js?v=20261216b"></script>
 </body>
 </html>

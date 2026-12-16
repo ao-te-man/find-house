@@ -1,6 +1,6 @@
 import { rentBounds, rentRangeOf, compactRentText } from './rent.js';
 export { parseRentNumber, parseRentTotal, rentBounds, formatK, rentRangeOf, compactRentText } from './rent.js';
-import { fetchMetroCache, saveMetroCache } from './api.js?v=20261216a';
+import { fetchMetroCache, saveMetroCache, fetchFlightCache } from './api.js?v=20261216b';
 
 // ==================== 基础常量 ====================
 export const SZ_METRO_LINES = [
@@ -1189,6 +1189,12 @@ export class RentMapEngine {
     this.metroNearLines = null;
     this.metroFocusKey = null;
 
+    this.flightLoaded = false;
+    this.flightVisible = false;
+    this.flightOverlays = [];
+    this.flightMarkers = [];
+    this.flightStats = { realCount: 0, arrivalCount: 0, departureCount: 0 };
+
     this.placeLayers = new Map();
     this.companyLayer = null;
 
@@ -1226,6 +1232,7 @@ export class RentMapEngine {
     securityJsCode,
     baseStyle = 'minimal_building',
     showMetro = true,
+    showFlight = false,
     defaultCenter = [113.888, 22.57],
     defaultZoom = 12.5
   }) {
@@ -1292,8 +1299,12 @@ export class RentMapEngine {
     if (baseStyle === 'satellite') this.setBaseStyle(baseStyle);
     this.applyZoomScale();
     this.metroVisible = showMetro;
+    this.flightVisible = Boolean(showFlight);
 
     this.loadShenzhenMetro().catch((err) => console.warn('地铁图层加载提示:', err));
+    if (this.flightVisible) {
+      this.loadShenzhenFlights().catch((err) => console.warn('航道图层加载提示:', err));
+    }
   }
 
   loadAMapScript(jsKey, securityJsCode, timeoutMs = 15000) {
@@ -1577,6 +1588,209 @@ export class RentMapEngine {
     for (const pl of [...this.metroCasings, ...this.metroPolylines]) visible ? pl.show() : pl.hide();
     for (const st of this.stationItems) visible ? st.marker.show() : st.marker.hide();
     this.scheduleLabelLayout();
+  }
+
+  // ==================== 深圳宝安国际机场（ZGSZ）起降航道 + 真实 ADS-B 航班轨迹 ====================
+  clearFlightLayer() {
+    if (!this.map) return;
+    if (this.flightOverlays.length) this.map.remove(this.flightOverlays);
+    if (this.flightMarkers.length) this.map.remove(this.flightMarkers);
+    this.flightOverlays = [];
+    this.flightMarkers = [];
+    this.flightLoaded = false;
+  }
+
+  async loadShenzhenFlights(forceReload = false) {
+    if (!this.ready) return this.flightStats;
+    if (this.flightLoaded && !forceReload) return this.flightStats;
+    const data = await fetchFlightCache();
+    this.clearFlightLayer();
+    if (!data?.cached) return this.flightStats;
+
+    const overlays = [];
+    const markers = [];
+
+    // 1. 低空起降走廊包络带（东跑道内陆重噪音警示带 + 中/西跑道海上走廊带）
+    for (const band of data.corridorBands || []) {
+      if (!Array.isArray(band.polygon) || band.polygon.length < 3) continue;
+      const isWarn = band.kind === 'warn';
+      const poly = new this.AMap.Polygon({
+        path: band.polygon,
+        fillColor: isWarn ? '#F97316' : '#0284C7',
+        fillOpacity: isWarn ? 0.11 : 0.055,
+        strokeColor: isWarn ? '#EA580C' : '#0284C7',
+        strokeOpacity: isWarn ? 0.44 : 0.24,
+        strokeWeight: isWarn ? 1.4 : 1,
+        strokeStyle: 'dashed',
+        strokeDasharray: [6, 5],
+        zIndex: 17,
+        bubble: false
+      });
+      poly.on('click', () => {
+        if (this.pickMode) return;
+        this.callbacks.onFlightFeatureClick?.({ title: band.name, detail: band.desc });
+      });
+      overlays.push(poly);
+    }
+
+    // 2. 民航标准进离场扇面航迹束（呈现冬/夏双向常年主航道走向：蓝色进港降落 / 绿色离港起飞）
+    for (const st of data.standardTracks || []) {
+      if (!Array.isArray(st.pts) || st.pts.length < 2) continue;
+      const isArr = st.op !== 'departure';
+      const line = new this.AMap.Polyline({
+        path: st.pts.map((p) => [p[0], p[1]]),
+        strokeColor: isArr ? '#0284C7' : '#16A34A',
+        strokeWeight: 1.6,
+        strokeOpacity: 0.34,
+        lineJoin: 'round',
+        lineCap: 'round',
+        showDir: true,
+        zIndex: 18
+      });
+      line.on('click', (e) => {
+        if (this.pickMode) return;
+        const alt = this.nearestTrackAltitude(st.pts, e?.lnglat);
+        this.callbacks.onFlightFeatureClick?.({
+          title: st.label || (isArr ? '标准进港降落航道' : '标准起飞离场航道'),
+          detail: alt != null ? `该位置民航标准通过高度约 ${alt}m` : '深圳宝安机场标准仪表进离场走廊'
+        });
+      });
+      overlays.push(line);
+    }
+
+    // 3. 实测真实 ADS-B 航班雷达轨迹（每条均为真实航班起降轨迹：深蓝=进港降落 / 翠绿=离港起飞）
+    const realTracks = Array.isArray(data.tracks) ? data.tracks : [];
+    let arrCnt = 0;
+    let depCnt = 0;
+    for (const tr of realTracks) {
+      if (!Array.isArray(tr.pts) || tr.pts.length < 2) continue;
+      const isArr = tr.op === 'arrival';
+      if (isArr) arrCnt++;
+      else depCnt++;
+      const line = new this.AMap.Polyline({
+        path: tr.pts.map((p) => [p[0], p[1]]),
+        strokeColor: isArr ? '#1D4ED8' : '#15803D',
+        strokeWeight: isArr ? 2.3 : 2.0,
+        strokeOpacity: isArr ? 0.84 : 0.72,
+        lineJoin: 'round',
+        lineCap: 'round',
+        showDir: true,
+        zIndex: 19
+      });
+      line.on('click', (e) => {
+        if (this.pickMode) return;
+        const alt = this.nearestTrackAltitude(tr.pts, e?.lnglat);
+        const modelTxt = tr.model ? ` (${tr.model})` : '';
+        this.callbacks.onFlightFeatureClick?.({
+          title: `实测${isArr ? '降落' : '起飞'}航班 ${tr.callsign || tr.hex}${modelTxt}`,
+          detail: alt != null ? `该点 ADS-B 实测飞行高度 ${alt}m` : '深圳宝安机场 ADS-B 实测雷达航迹'
+        });
+      });
+      overlays.push(line);
+    }
+
+    // 4. 深圳宝安国际机场 3 条跑道实体（东跑道 15/33、中跑道 16L/34R、西跑道 16R/34L）
+    for (const rwy of data.runways || []) {
+      if (!Array.isArray(rwy.path) || rwy.path.length < 2) continue;
+      const casing = new this.AMap.Polyline({
+        path: rwy.path,
+        strokeColor: '#ffffff',
+        strokeWeight: 7,
+        strokeOpacity: 0.95,
+        lineCap: 'round',
+        zIndex: 20
+      });
+      const bar = new this.AMap.Polyline({
+        path: rwy.path,
+        strokeColor: rwy.highlight ? '#C2410C' : '#1E293B',
+        strokeWeight: 4,
+        strokeOpacity: 0.95,
+        lineCap: 'round',
+        zIndex: 20
+      });
+      bar.on('click', () => {
+        if (this.pickMode) return;
+        this.callbacks.onFlightFeatureClick?.({
+          title: `深圳宝安机场 · ${rwy.name}`,
+          detail: `跑道长 ${rwy.lengthM}m（方向 153° / 333°）`
+        });
+      });
+      overlays.push(casing, bar);
+    }
+
+    if (data.airport?.lng && data.airport?.lat) {
+      const el = document.createElement('div');
+      el.className = 'flight-airport-badge';
+      el.textContent = `✈️ ${data.airport.name || '深圳宝安机场'}`;
+      markers.push(
+        new this.AMap.Marker({
+          position: [data.airport.lng, data.airport.lat],
+          content: el,
+          anchor: 'bottom-center',
+          offset: new this.AMap.Pixel(0, -8),
+          zIndex: 39
+        })
+      );
+    }
+
+    // 5. 关键路段飞行高度与噪音参考标尺
+    for (const mk of data.altitudeMarks || []) {
+      if (!Number.isFinite(mk.lng) || !Number.isFinite(mk.lat)) continue;
+      const el = document.createElement('div');
+      el.className = `flight-alt-badge tone-${mk.tone || 'mid'}`;
+      el.textContent = mk.label;
+      el.title = mk.detail || mk.label;
+      const marker = new this.AMap.Marker({
+        position: [mk.lng, mk.lat],
+        content: el,
+        anchor: 'center',
+        zIndex: 38
+      });
+      marker.on('click', () => {
+        if (this.pickMode) return;
+        this.callbacks.onFlightFeatureClick?.({ title: mk.label, detail: mk.detail || '' });
+      });
+      markers.push(marker);
+    }
+
+    this.flightOverlays = overlays;
+    this.flightMarkers = markers;
+    this.flightStats = { realCount: realTracks.length, arrivalCount: arrCnt, departureCount: depCnt };
+    this.map.add([...overlays, ...markers]);
+    this.flightLoaded = true;
+    for (const o of [...this.flightOverlays, ...this.flightMarkers]) {
+      this.flightVisible ? o.show() : o.hide();
+    }
+    return this.flightStats;
+  }
+
+  nearestTrackAltitude(pts = [], lnglat) {
+    if (!pts.length) return null;
+    if (!lnglat) return pts[Math.floor(pts.length / 2)]?.[2] ?? null;
+    const lng = typeof lnglat.getLng === 'function' ? lnglat.getLng() : lnglat[0];
+    const lat = typeof lnglat.getLat === 'function' ? lnglat.getLat() : lnglat[1];
+    let bestAlt = null;
+    let bestD = Infinity;
+    for (const p of pts) {
+      if (!Number.isFinite(p[2])) continue;
+      const d = Math.hypot(p[0] - lng, p[1] - lat);
+      if (d < bestD) {
+        bestD = d;
+        bestAlt = p[2];
+      }
+    }
+    return bestAlt;
+  }
+
+  async setFlightVisible(visible, { reload = false } = {}) {
+    this.flightVisible = Boolean(visible);
+    if (this.flightVisible && (!this.flightLoaded || reload)) {
+      await this.loadShenzhenFlights(reload);
+    }
+    for (const o of [...this.flightOverlays, ...this.flightMarkers]) {
+      this.flightVisible ? o.show() : o.hide();
+    }
+    return this.flightStats;
   }
 
   // ==================== 缩放呼吸：分档缩放 + 远景按优先级隐藏 ====================

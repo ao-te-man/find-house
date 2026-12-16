@@ -142,6 +142,36 @@ export async function saveMetroCache(lines) {
   } catch {}
 }
 
+export async function fetchFlightCache() {
+  if (!IS_PURE_STATIC) {
+    try {
+      const resp = await fetch('./api/flight-cache', { cache: 'no-cache' });
+      const ct = resp.headers.get('content-type') || '';
+      if (resp.ok && ct.includes('application/json')) {
+        return resp.json();
+      }
+    } catch {}
+  }
+  try {
+    const staticResp = await fetch('./static-data/flight-cache.json', { cache: 'no-cache' });
+    if (staticResp.ok) {
+      const data = await staticResp.json();
+      return { cached: true, ...data };
+    }
+  } catch {}
+  return { cached: false, tracks: [] };
+}
+
+export async function triggerLiveFlightCollect() {
+  if (IS_PURE_STATIC) throw new Error('只读模式下不支持实时采集');
+  const resp = await fetch('./api/flights/collect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({})
+  });
+  return readJsonResponse(resp, '实时采集航班轨迹失败');
+}
+
 export async function searchRealPlaces(keywords, { types = '', lng, lat, signal } = {}) {
   const params = new URLSearchParams({ keywords, city: '深圳' });
   if (types) params.set('types', types);

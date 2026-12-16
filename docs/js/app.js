@@ -9,8 +9,9 @@ import {
   parseListingInput,
   searchRealPlaces,
   calculateRealCommute,
-  fetchPlaceBoundary
-} from './api.js?v=20261216a';
+  fetchPlaceBoundary,
+  triggerLiveFlightCollect
+} from './api.js?v=20261216b';
 import {
   RentMapEngine,
   PLACE_KINDS,
@@ -67,7 +68,7 @@ import {
   groupStatus,
   livePriced,
   commonTitlePrefix
-} from './map-engine.js?v=20261216a';
+} from './map-engine.js?v=20261216b';
 
 const DEFAULT_CENTER = [113.888, 22.57];
 const DEFAULT_ZOOM = 12.5;
@@ -114,6 +115,7 @@ const state = {
       webServiceKey: '',
       baseStyle: 'minimal_building',
       showMetro: true,
+      showFlight: false,
       defaultCenter: DEFAULT_CENTER,
       defaultZoom: DEFAULT_ZOOM,
       feishuDocUrl: DEFAULT_FEISHU_URL,
@@ -494,6 +496,8 @@ async function initMap() {
       onMapBlankClick: () => clearSelection(),
       onView3DChange: (v) => sync3DControls(v),
       onMetroStationClick: (station) => showMetroStationCard(station),
+      onFlightFeatureClick: (info) =>
+        showOverlayBanner(`${info.title}${info.detail ? ` · ${info.detail}` : ''}`, '✈️'),
       onSearchPinClick: (poi, idx) => {
         mapEngine?.focusSearchPoi(poi, idx);
         if (!state.readonly) openAddModal(poi);
@@ -509,10 +513,14 @@ async function initMap() {
       securityJsCode: state.store.settings.securityJsCode,
       baseStyle: initialBaseStyle(),
       showMetro: state.store.settings.showMetro !== false,
+      showFlight: Boolean(state.store.settings.showFlight),
       defaultCenter: state.store.settings.defaultCenter || DEFAULT_CENTER,
       defaultZoom: state.store.settings.defaultZoom || DEFAULT_ZOOM
     });
     status.classList.add('hidden');
+    if (state.store.settings.showFlight) {
+      mapEngine.setFlightVisible(true).then((stats) => syncFlightLegend(true, stats));
+    }
     applySheetPadding();
     refreshMap();
     autoInitGeolocationIfGranted();
@@ -569,10 +577,22 @@ function applyMap3DMode(target3D) {
   }
 }
 
+function syncFlightLegend(visible, stats = null) {
+  const bar = $('flightLegendBar');
+  const txt = $('flightStatsText');
+  if (!bar) return;
+  bar.classList.toggle('hidden', !visible);
+  if (txt && stats?.realCount > 0) {
+    txt.textContent = `实测 ${stats.realCount} 架次`;
+  }
+}
+
 function syncTopControls() {
   const style = initialBaseStyle();
   document.querySelectorAll('#baseStyleGroup .seg-btn').forEach((btn) => btn.classList.toggle('active', btn.dataset.style === style));
   $('chkToggleMetro').checked = state.store.settings.showMetro !== false;
+  if ($('chkToggleFlight')) $('chkToggleFlight').checked = Boolean(state.store.settings.showFlight);
+  syncFlightLegend(Boolean(state.store.settings.showFlight));
   $('companyNameText').textContent = state.store.company.name;
   $('linkOpenFeishuNewTab').href = safeUrl(state.store.settings.feishuDocUrl) || DEFAULT_FEISHU_URL;
   if (localStorage.getItem('feishuTipDismissed') === '1') $('feishuAuthTip').classList.add('hidden');
@@ -4738,6 +4758,47 @@ function bindEvents() {
     if (!state.readonly) {
       state.store.settings.showMetro = e.target.checked;
       persistStore();
+    }
+  });
+
+  $('chkToggleFlight')?.addEventListener('change', async (e) => {
+    const on = e.target.checked;
+    if (!state.readonly) {
+      state.store.settings.showFlight = on;
+      persistStore();
+    }
+    if (!mapEngine?.ready) {
+      syncFlightLegend(on);
+      return;
+    }
+    const stats = await mapEngine.setFlightVisible(on);
+    syncFlightLegend(on, stats);
+    if (on) {
+      showToast('已开启宝安机场航道与实测航班轨迹（点任意航线可查看飞行高度）');
+    }
+  });
+
+  $('btnCollectLiveFlights')?.addEventListener('click', async () => {
+    if (state.readonly) return;
+    const btn = $('btnCollectLiveFlights');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '采集中…';
+    }
+    try {
+      const res = await triggerLiveFlightCollect();
+      const stats = await mapEngine?.setFlightVisible(true, { reload: true });
+      syncFlightLegend(true, stats);
+      showToast(`已抓取实时雷达并叠加，当前共 ${res?.tracks?.length || stats?.realCount || 0} 架次实测轨迹`, {
+        type: 'success'
+      });
+    } catch (err) {
+      showToast('抓取实时航班失败：' + err.message, { type: 'error' });
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '抓实时航班';
+      }
     }
   });
 
