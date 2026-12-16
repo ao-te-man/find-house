@@ -11,7 +11,7 @@ import {
   calculateRealCommute,
   fetchPlaceBoundary,
   triggerLiveFlightCollect
-} from './api.js?v=20261216b';
+} from './api.js?v=20261216f';
 import {
   RentMapEngine,
   PLACE_KINDS,
@@ -68,7 +68,7 @@ import {
   groupStatus,
   livePriced,
   commonTitlePrefix
-} from './map-engine.js?v=20261216b';
+} from './map-engine.js?v=20261216f';
 
 const DEFAULT_CENTER = [113.888, 22.57];
 const DEFAULT_ZOOM = 12.5;

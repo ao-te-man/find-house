@@ -1,6 +1,6 @@
 import { rentBounds, rentRangeOf, compactRentText } from './rent.js';
 export { parseRentNumber, parseRentTotal, rentBounds, formatK, rentRangeOf, compactRentText } from './rent.js';
-import { fetchMetroCache, saveMetroCache, fetchFlightCache } from './api.js?v=20261216b';
+import { fetchMetroCache, saveMetroCache, fetchFlightCache } from './api.js?v=20261216f';
 
 // ==================== 基础常量 ====================
 export const SZ_METRO_LINES = [

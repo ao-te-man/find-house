@@ -1,4 +1,4 @@
-import { fetchProxiedRemoteImageBlob, uploadCompressedImage } from './api.js?v=20261216b';
+import { fetchProxiedRemoteImageBlob, uploadCompressedImage } from './api.js?v=20261216f';
 
 export const isValidImgName = name => typeof name === 'string' && /^[a-f0-9]{16}\.(webp|jpg|png)$/.test(name);
 export const imageUrl = name => './uploads/' + encodeURIComponent(name);
