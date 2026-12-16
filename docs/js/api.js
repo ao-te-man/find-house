@@ -22,14 +22,16 @@ async function readJsonResponse(resp, fallbackMsg) {
     err.code = data?.code || '';
     throw err;
   }
-  return data || {};
+  if (!data || typeof data !== 'object') throw new Error(fallbackMsg);
+  return data;
 }
 
 async function fetchStaticStore() {
-  IS_PURE_STATIC = true;
   const staticResp = await fetch('./static-data/store.json', { cache: 'no-cache' });
   if (!staticResp.ok) throw new Error('读取静态地图数据失败');
   const data = await staticResp.json();
+  if (!Array.isArray(data?.places)) throw new Error('静态地图数据格式异常');
+  IS_PURE_STATIC = true;
   return { ...data, readonly: true };
 }
 
@@ -48,15 +50,23 @@ export async function fetchStore() {
   const ct = resp.headers.get('content-type') || '';
   if (!ct.includes('application/json')) return fetchStaticStore();
   // 后端存在但返回错误（如数据文件损坏）时必须如实抛出，绝不能静默降级后再覆盖保存
-  return readJsonResponse(resp, '读取本地数据失败');
+  const data = await readJsonResponse(resp, '读取本地数据失败');
+  if (!Array.isArray(data.places) || !data.settings || !data.company || typeof data.readonly !== 'boolean') {
+    throw new Error('未读取到完整数据，请检查本机数据文件后重试');
+  }
+  if (!data.readonly && !data.revision) {
+    throw new Error('本机仍在运行旧版服务。请关闭旧服务的终端窗口，双击「启动找房地图.command」，再重新读取。');
+  }
+  return data;
 }
 
-export async function saveStore(store) {
+export async function saveStore(store, revision) {
   if (IS_PURE_STATIC) return { ok: false };
   const resp = await fetch('./api/store', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      revision,
       settings: store.settings,
       company: store.company,
       places: store.places
@@ -65,11 +75,11 @@ export async function saveStore(store) {
   return readJsonResponse(resp, '保存数据失败');
 }
 
-export async function triggerStaticBuild(pushToGit = true) {
+export async function triggerStaticBuild(pushToGit = true, revision) {
   const resp = await fetch('./api/build-static', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pushToGit })
+    body: JSON.stringify({ pushToGit, revision })
   });
   return readJsonResponse(resp, '同步线上失败');
 }

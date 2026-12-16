@@ -1,4 +1,6 @@
-import { fetchMetroCache, saveMetroCache } from './api.js?v=20261215d';
+import { rentBounds, rentRangeOf, compactRentText } from './rent.js';
+export { parseRentNumber, parseRentTotal, rentBounds, formatK, rentRangeOf, compactRentText } from './rent.js';
+import { fetchMetroCache, saveMetroCache } from './api.js?v=20261216a';
 
 // ==================== 基础常量 ====================
 export const SZ_METRO_LINES = [
@@ -330,12 +332,21 @@ export function formatViewingBadgeText(rawViewing, todayStr = localDateStr()) {
   return /自助|密码|随时/.test(v.note) ? '随时自助看房' : '待定日期';
 }
 
+const archivedStatuses = new Set(['seen', 'like', 'no', 'rented']);
+
+export function statusForViewing(place, next, today = localDateStr()) {
+  const previous = normalizeHouseViewing(place?.viewing);
+  const status = placeStatus(place);
+  if (!next || (next.date && next.date < today)) return status;
+  const rescheduled = !previous || previous.date !== next.date || previous.time !== next.time;
+  return !status || (rescheduled && archivedStatuses.has(status)) ? 'todo' : status;
+}
+
 export function isViewingArchived(place, todayStr = localDateStr()) {
   if (!place || place.kind !== 'house') return false;
   const v = normalizeHouseViewing(place.viewing);
   if (!v) return false;
-  const st = placeStatus(place);
-  if (['seen', 'like', 'no', 'rented'].includes(st)) return true;
+  if (archivedStatuses.has(placeStatus(place))) return true;
   if (v.date && v.date < todayStr) return true;
   return false;
 }
@@ -367,16 +378,22 @@ export function computeViewingTransfer(stopA, stopB, houseToArea = null) {
   const vB = normalizeHouseViewing(stopB.viewing);
   const tA = parseTimeMinutes(vA?.time);
   const tB = parseTimeMinutes(vB?.time);
-  const bothTimed = tA != null && tB != null;
+  const bothTimed = tA != null && tB != null && vA.date === vB.date;
   const gapMin = bothTimed ? Math.max(0, tB - tA) : null;
+
+  if (sameArea && bothTimed && gapMin === 0) {
+    return { dist, sameArea, bothTimed, gapMin, conflict: 'clash', tone: 'danger',
+      text: `🚨 时间撞车：两场均约在 ${vA.time}，请确认是否可以一起看` };
+  }
+  if (sameArea && bothTimed && gapMin < 18) {
+    return { dist, sameArea, bothTimed, gapMin, conflict: 'tight', tone: 'warn',
+      text: `⚠️ 间隔仅 ${gapMin} 分钟，建议给看房和换楼预留 18 分钟` };
+  }
 
   if (sameArea) {
     let text = '🏢 同小区/同院换楼 · 约 2–3 分钟';
     let tone = 'same';
-    if (bothTimed && gapMin < 15) {
-      text += ' · ⚡ 时间紧接，可顺连看';
-      tone = 'fast';
-    } else if (bothTimed && gapMin <= 20) {
+    if (bothTimed && gapMin <= 20) {
       text += ` · ⚡ 间隔 ${gapMin} 分钟紧接，可顺连看`;
       tone = 'fast';
     } else if (bothTimed && gapMin > 20) {
@@ -608,77 +625,6 @@ export function pickCommute(commute, mode = 'ebike') {
     if (v != null) return { mode: m, min: v, fallback: true };
   }
   return null;
-}
-
-// ==================== 租金解析（含管理费/网费等杂费合计） ====================
-export function parseRentNumber(raw = '') {
-  const s = String(raw || '').replace(/,/g, '').trim();
-  if (!s) return null;
-  const mk = s.match(/^¥?\s*(\d+(?:\.\d+)?)\s*[kK千]/);
-  if (mk) return Math.round(Number(mk[1]) * 1000);
-  const m = s.match(/^¥?\s*(\d{3,5})(?!\d)/);
-  if (m) return Number(m[1]);
-  return null;
-}
-
-const FEE_WORDS = '(?:管理费|物业费|物业|网费|宽带费?|服务费|卫生费)';
-const EXTRA_FEE_RE = new RegExp(`(\\d{2,4})\\s*元?\\s*${FEE_WORDS}|${FEE_WORDS}\\s*[:：]?\\s*(\\d{2,4})`, 'g');
-
-export function parseRentTotal(raw = '') {
-  const s = String(raw || '').replace(/,/g, '');
-  const base = parseRentNumber(s);
-  if (!Number.isFinite(base)) return null;
-  let extra = 0;
-  for (const m of s.matchAll(EXTRA_FEE_RE)) {
-    const n = Number(m[1] || m[2]);
-    if (n > 0 && n < base) extra += n;
-  }
-  return { base, extra, total: base + extra };
-}
-
-function toYuan(numStr, unit = '') {
-  const n = Number(numStr);
-  if (!Number.isFinite(n)) return null;
-  return /[kK千]/.test(unit) ? Math.round(n * 1000) : n;
-}
-
-// 返回 [最低, 最高]（月租，已含识别到的杂费）；支持「2.5k-3.5k」「2500~3500」「3400 150管理费」
-export function rentBounds(raw = '') {
-  const s = String(raw || '').replace(/,/g, '').trim();
-  if (!s) return null;
-  const r = s.match(/^¥?\s*(\d+(?:\.\d+)?)\s*([kK千]?)\s*[-~～–至到]\s*(\d+(?:\.\d+)?)\s*([kK千]?)/);
-  if (r) {
-    const u = r[2] || r[4];
-    const a = toYuan(r[1], r[2] || u);
-    const b = toYuan(r[3], r[4] || u);
-    if (a >= 300 && b >= 300) return [Math.min(a, b), Math.max(a, b)];
-  }
-  const t = parseRentTotal(s);
-  return t && t.total >= 300 ? [t.total, t.total] : null;
-}
-
-export function formatK(n) {
-  return n >= 1000 ? `${Math.round(n / 10) / 100}k` : String(Math.round(n));
-}
-
-export function rentRangeOf(items = []) {
-  let min = Infinity;
-  let max = -Infinity;
-  for (const it of items) {
-    const b = rentBounds(it?.price);
-    if (!b) continue;
-    min = Math.min(min, b[0]);
-    max = Math.max(max, b[1]);
-  }
-  return Number.isFinite(min) ? [min, max] : null;
-}
-
-export function compactRentText(range) {
-  if (!range) return '';
-  const [a, b] = range;
-  if (a === b) return `¥${formatK(a)}`;
-  if (a >= 1000 && b >= 1000) return `¥${formatK(a).replace('k', '')}–${formatK(b)}`;
-  return `¥${formatK(a)}–${formatK(b)}`;
 }
 
 // ==================== 看房状态（6 档真实找房流转状态，兼容旧版 seen/no/like） ====================

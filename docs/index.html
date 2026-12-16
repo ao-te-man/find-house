@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="深圳找房" />
   <title>深圳找房极简地图</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8F%A0%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./css/styles.css?v=20261215d" />
+  <link rel="stylesheet" href="./css/styles.css?v=20261216a" />
 </head>
 <body class="mode-pending">
   <div id="app" class="app-shell">
@@ -26,7 +26,7 @@
             <div class="brand-texts">
               <h1 class="brand-title">深圳找房地图</h1>
               <button type="button" class="save-status" id="saveStatus" data-state="idle" title="本机自动保存状态">
-                <span class="save-dot"></span><span class="save-text" id="saveStatusText">高德真实数据</span>
+                <span class="save-dot"></span><span class="save-text" id="saveStatusText" aria-live="polite">高德真实数据</span>
               </button>
             </div>
           </div>
@@ -134,7 +134,7 @@
           </div>
         </div>
         <div class="map-top-row">
-          <button type="button" id="btnStyleToggle" class="glass-pill style-toggle-btn" title="展开/收起底图样式（极简 / 楼栋 / 卫星）" aria-label="切换底图">
+          <button type="button" id="btnStyleToggle" aria-controls="baseStyleGroup" aria-expanded="false" class="glass-pill style-toggle-btn" title="展开/收起底图样式（极简 / 楼栋 / 卫星）" aria-label="切换底图">
             <span>底图 ▾</span>
           </button>
           <label class="glass-pill metro-toggle" title="显示 / 隐藏深圳地铁线">
@@ -211,6 +211,17 @@
       </div>
     </section>
   </div>
+
+  <dialog id="dataIssue" class="modal modal-sm" aria-labelledby="dataIssueTitle">
+    <section class="modal-card">
+      <div class="modal-header"><h2 id="dataIssueTitle">读取本机数据</h2></div>
+      <div class="modal-body"><p id="dataIssueText" role="alert"></p></div>
+      <div class="modal-footer">
+        <button class="btn btn-quiet" type="button" id="btnExportDraft" hidden>导出草稿</button>
+        <button class="btn btn-primary" type="button" id="btnRetryData">重新读取</button>
+      </div>
+    </section>
+  </dialog>
 
   <!-- ==================== 弹窗 1：添加 / 编辑标记 ==================== -->
   <dialog id="placeModal" class="modal">
@@ -454,9 +465,9 @@
         <button type="button" class="modal-close" data-close="backupModal" aria-label="关闭"><span class="i is-sym" aria-hidden="true">✕</span></button>
       </div>
       <div class="modal-body">
-        <p class="form-help">所有标记都实时保存在本机 <code>data/store.json</code>，并每 10 分钟自动留存一份到 <code>data/backups/</code>。你也可以手动导出：</p>
+        <p class="form-help">保存时最多每 10 分钟留一份本机快照，保留最近 15 份。手动备份包含标记和图片，恢复时保留本机的公司位置和设置。</p>
         <div class="backup-actions">
-          <button id="btnDownloadJson" type="button" class="btn btn-primary btn-block"><span class="i" aria-hidden="true">⬇️</span>导出备份文件（.json）</button>
+          <button id="btnDownloadJson" type="button" class="btn btn-primary btn-block"><span class="i" aria-hidden="true">⬇️</span>导出标记和图片（.json）</button>
           <label class="btn btn-quiet btn-block">
             <span class="i" aria-hidden="true">📂</span>从备份文件恢复
             <input type="file" id="inputImportJson" accept=".json,application/json" class="hidden" />
@@ -577,6 +588,6 @@
   <!-- 看房标记一键选择菜单（点任意卡片上的「标记」直接弹出，免循环盲点） -->
   <div id="statusPopover" class="status-popover glass hidden" role="menu" aria-label="选择看房状态"></div>
 
-  <script type="module" src="./js/app.js?v=20261215d"></script>
+  <script type="module" src="./js/app.js?v=20261216a"></script>
 </body>
 </html>

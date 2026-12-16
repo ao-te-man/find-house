@@ -1,14 +1,16 @@
+import { exportPlaces, restoreImages } from './backup.js';
+import { attachImages, MAX_IMAGES_PER_PLACE, imageUrl, isValidImgName } from './images.js';
+import { assignCommute, changeDestination, createCommuteCalculator, currentCommute } from './commute.js';
+import { createSaveQueue } from './store-sync.js';
 import {
   fetchStore,
   saveStore,
   triggerStaticBuild,
-  uploadCompressedImage,
   parseListingInput,
-  fetchProxiedRemoteImageBlob,
   searchRealPlaces,
   calculateRealCommute,
   fetchPlaceBoundary
-} from './api.js?v=20261215d';
+} from './api.js?v=20261216a';
 import {
   RentMapEngine,
   PLACE_KINDS,
@@ -37,6 +39,7 @@ import {
   formatViewingDateHeader,
   formatViewingBadgeText,
   isViewingArchived,
+  statusForViewing,
   computeViewingTransfer,
   buildViewingTimelineGroups,
   circledNumber,
@@ -64,7 +67,7 @@ import {
   groupStatus,
   livePriced,
   commonTitlePrefix
-} from './map-engine.js?v=20261215d';
+} from './map-engine.js?v=20261216a';
 
 const DEFAULT_CENTER = [113.888, 22.57];
 const DEFAULT_ZOOM = 12.5;
@@ -92,7 +95,7 @@ function lsSet(key, value) {
 }
 
 const state = {
-  readonly: false,
+  readonly: true,
   storeLocked: false,
   staticBuildAt: '',
   feishuOpen: false,
@@ -209,8 +212,8 @@ function priceParts(raw) {
   const b = rentBounds(s);
   const t = parseRentTotal(s);
   let main = '';
-  if (t && t.extra > 0) main = `≈${yuan(t.total)}<small>/月</small>`;
-  else if (b && b[0] !== b[1]) main = `${yuan(b[0])}–${Math.round(b[1]).toLocaleString('en-US')}`;
+  if (b && b[0] !== b[1]) main = `${yuan(b[0])}–${Math.round(b[1]).toLocaleString('en-US')}`;
+  else if (t && t.extra > 0) main = `≈${yuan(t.total)}<small>/月</small>`;
   else if (b) main = `${yuan(b[0])}<small>/月</small>`;
   else return { main: '', note: s };
   return { main, note: pureRange ? '' : s };
@@ -225,94 +228,6 @@ function formatArea(sqm) {
 function formatDistance(m) {
   if (!Number.isFinite(m)) return '';
   return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`;
-}
-
-const SAFE_IMG_RE = /^[a-f0-9]{16}\.(webp|jpg|png)$/;
-const MAX_IMAGES_PER_PLACE = 12;
-
-function isValidImgName(name) {
-  return typeof name === 'string' && SAFE_IMG_RE.test(name);
-}
-
-function imageUrl(fname) {
-  return `./uploads/${encodeURIComponent(fname)}`;
-}
-
-function formatBytes(bytes) {
-  const n = Number(bytes) || 0;
-  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(n / 1024))} KB`;
-}
-
-// 浏览器端自动压缩图片为高清 WebP（兼顾普通看房照片 1600px 与微信/小红书长截图 1080px 宽度可读性）
-function loadImageElement(file) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve(img);
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('无法解码该图片格式'));
-    };
-    img.src = url;
-  });
-}
-
-function canvasToBlob(canvas, type, quality) {
-  return new Promise((resolve) => canvas.toBlob((b) => resolve(b), type, quality));
-}
-
-function blobToDataUrl(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('读取压缩图片失败'));
-    reader.readAsDataURL(blob);
-  });
-}
-
-async function compressImageFileToDataUrl(file) {
-  const img = await loadImageElement(file);
-  const w = img.naturalWidth || img.width;
-  const h = img.naturalHeight || img.height;
-  if (!w || !h) throw new Error('图片尺寸无效');
-
-  const maxSide = Math.max(w, h);
-  const minSide = Math.min(w, h);
-  const ratio = maxSide / Math.max(1, minSide);
-  const scale =
-    ratio > 2.2
-      ? Math.min(1, 1080 / minSide, 4096 / maxSide)
-      : Math.min(1, 1600 / maxSide);
-
-  const outW = Math.max(1, Math.round(w * scale));
-  const outH = Math.max(1, Math.round(h * scale));
-  const canvas = document.createElement('canvas');
-  canvas.width = outW;
-  canvas.height = outH;
-  const ctx = canvas.getContext('2d');
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, outW, outH);
-
-  let blob = await canvasToBlob(canvas, 'image/webp', 0.8);
-  if (!blob || blob.type !== 'image/webp') {
-    ctx.globalCompositeOperation = 'destination-over';
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, outW, outH);
-    blob = await canvasToBlob(canvas, 'image/jpeg', 0.82);
-  }
-  if (blob && blob.size > 1.8 * 1024 * 1024) {
-    const retry = await canvasToBlob(canvas, blob.type, 0.66);
-    if (retry) blob = retry;
-  }
-  if (!blob) throw new Error('图片压缩失败');
-
-  const dataUrl = await blobToDataUrl(blob);
-  return { dataUrl, rawBytes: file.size || blob.size, outBytes: blob.size };
 }
 
 function renderModalImages() {
@@ -362,49 +277,16 @@ function renderModalImages() {
   }
 }
 
-async function handleIncomingImageFiles(fileList) {
-  if (state.readonly) return;
-  const files = Array.from(fileList || []).filter((f) => f && typeof f.type === 'string' && f.type.startsWith('image/'));
-  if (files.length === 0) return;
+let editSession = 0;
+let recognitionRequest = 0;
 
-  const slots = MAX_IMAGES_PER_PLACE - (state.modalImages.length + state.uploadingCount);
-  if (slots <= 0) {
-    showToast(`每个地点最多附 ${MAX_IMAGES_PER_PLACE} 张图片`, { type: 'info' });
-    return;
-  }
-  const accepted = files.slice(0, slots);
-  if (files.length > accepted.length) {
-    showToast(`最多保留 ${MAX_IMAGES_PER_PLACE} 张，已选取前 ${accepted.length} 张`);
-  }
-
-  state.uploadingCount += accepted.length;
-  renderModalImages();
-
-  let rawSum = 0;
-  let outSum = 0;
-  let okCount = 0;
-  for (const file of accepted) {
-    try {
-      const { dataUrl, rawBytes, outBytes } = await compressImageFileToDataUrl(file);
-      const res = await uploadCompressedImage(dataUrl);
-      if (res?.filename && !state.modalImages.includes(res.filename)) {
-        state.modalImages.push(res.filename);
-      }
-      rawSum += rawBytes;
-      outSum += res?.sizeBytes || outBytes;
-      okCount += 1;
-    } catch (err) {
-      showToast('图片处理失败：' + err.message, { type: 'error' });
-    } finally {
-      state.uploadingCount = Math.max(0, state.uploadingCount - 1);
-      renderModalImages();
-    }
-  }
-
-  if (okCount > 0) {
-    state.lastUploadSummary = `已附 ${state.modalImages.length} 张 · 自动将 ${formatBytes(rawSum)} 压至 ${formatBytes(outSum)}`;
-    renderModalImages();
-  }
+function handleIncomingImageFiles(fileList, remote = false) {
+  if (state.readonly || !$('placeModal').open) return;
+  const session = editSession;
+  return attachImages(fileList, {
+    state, remote, showToast, render: renderModalImages,
+    active: () => session === editSession && $('placeModal').open
+  });
 }
 
 // ==================== 全屏图片灯箱 ====================
@@ -492,7 +374,34 @@ function showToast(msg, { type = 'info', duration = 2800 } = {}) {
 }
 
 // ==================== 保存：串行队列 + 最后一次为准（不再用响应覆盖内存状态） ====================
-const saver = { inFlight: null, dirty: false };
+const saver = createSaveQueue({
+  getStore: () => state.store,
+  read: fetchStore,
+  write: saveStore,
+  onMerge(store) {
+    state.store = store;
+    syncTopControls();
+    refreshAll();
+    showToast('已合并其他页面的修改');
+  },
+  onStatus(kind, detail) {
+    setSaveStatus(kind, detail);
+    if (kind === 'locked') {
+      state.storeLocked = true;
+      showDataProblem(detail, true);
+    }
+    if (kind === 'error') showToast('保存失败：' + detail, { type: 'error', duration: 5500 });
+  }
+});
+
+function showDataProblem(detail, hasDraft = false) {
+  $('dataIssueTitle').textContent = hasDraft ? '保存已暂停，草稿仍在本页' : '数据读取失败，已暂停编辑';
+  $('dataIssueText').textContent = detail;
+  $('btnExportDraft').hidden = !hasDraft;
+  editSession++;
+  for (const dlg of document.querySelectorAll('dialog[open]')) dlg.close();
+  if (!$('dataIssue').open) $('dataIssue').showModal();
+}
 
 function setSaveStatus(kind, detail = '') {
   const el = $('saveStatus');
@@ -513,47 +422,31 @@ function setSaveStatus(kind, detail = '') {
       : kind === 'error'
       ? '保存失败，点此重试'
       : kind === 'locked'
-      ? '数据文件异常，已暂停保存'
+      ? '已暂停保存'
       : '自动保存到本机';
 }
 
-function persistStore() {
-  if (state.readonly) return Promise.resolve();
-  if (state.storeLocked) {
-    setSaveStatus('locked');
-    return Promise.resolve();
-  }
-  saver.dirty = true;
-  if (!saver.inFlight) saver.inFlight = runSaveLoop();
-  return saver.inFlight;
-}
-
-async function runSaveLoop() {
-  setSaveStatus('saving');
-  try {
-    while (saver.dirty) {
-      saver.dirty = false;
-      await saveStore(state.store);
-    }
-    setSaveStatus('saved');
-  } catch (err) {
-    if (err.code === 'STORE_CORRUPT') {
-      state.storeLocked = true;
-      setSaveStatus('locked', err.message);
-    } else {
-      setSaveStatus('error', err.message);
-    }
-    showToast('保存失败：' + err.message, { type: 'error', duration: 5000 });
-  } finally {
-    saver.inFlight = null;
-  }
+function persistStore(options) {
+  if (state.readonly || state.storeLocked) return Promise.resolve(false);
+  return saver.save(options);
 }
 
 // ==================== 启动 ====================
 async function bootstrap() {
-  bindEvents();
-  setupMobileSheet();
-
+  let discarding = false;
+  $('btnRetryData').onclick = () => {
+    if (state.storeLocked && !window.confirm('请确认已导出草稿。刷新会丢弃当前页面未保存的修改。')) return;
+    discarding = true;
+    window.location.reload();
+  };
+  $('btnExportDraft').onclick = () => downloadBackup('冲突草稿');
+  $('dataIssue').addEventListener('cancel', e => e.preventDefault());
+  window.addEventListener('beforeunload', e => {
+    if (!discarding && saver.pending) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
   try {
     const loaded = await fetchStore();
     state.readonly = Boolean(loaded.readonly);
@@ -567,15 +460,18 @@ async function bootstrap() {
       company: loaded.company?.lng && loaded.company?.lat ? loaded.company : state.store.company,
       places: Array.isArray(loaded.places) ? loaded.places : []
     };
-  } catch (err) {
-    if (err.code === 'STORE_CORRUPT') {
-      state.storeLocked = true;
-      showToast(err.message, { type: 'error', duration: 9000 });
-    } else {
-      showToast('读取数据失败：' + err.message, { type: 'error', duration: 5000 });
+    for (const place of state.store.places) {
+      if (place.commute && !currentCommute(place, state.store.company)) place.commute = null;
     }
+    if (!state.readonly) saver.start(loaded.revision);
+  } catch (err) {
+    state.readonly = true;
+    showDataProblem(err.message);
+    return;
   }
 
+  bindEvents();
+  setupMobileSheet();
   document.body.classList.toggle('is-readonly', state.readonly);
   document.body.classList.remove('mode-pending');
   setSaveStatus(state.storeLocked ? 'locked' : 'idle');
@@ -2253,8 +2149,8 @@ function renderShareModalContent() {
     btn.innerHTML = `<span class="spinner" style="border-top-color:#fff;border-color:rgba(255,255,255,.3)"></span>正在打包并推送到 GitHub…`;
     resEl.innerHTML = '';
     try {
-      await saver.inFlight; // 先等本地保存落盘
-      const r = await triggerStaticBuild(true);
+      if (!(await saver.settled())) throw new Error('本机修改尚未保存，请先点击左上角的保存状态重试');
+      const r = await triggerStaticBuild(true, saver.revision);
       const msg = r.alreadyUpToDate
         ? `线上已经是最新数据（共 ${r.placesCount} 个标记）`
         : r.pushed
@@ -2677,43 +2573,6 @@ function renderModalPoiCandidates(candidates = [], selectedIdx = 0) {
   wrap.classList.remove('hidden');
 }
 
-async function importRemoteXhsImages(urls = []) {
-  const list = (urls || []).slice(0, 6);
-  if (!list.length) return;
-  const slots = MAX_IMAGES_PER_PLACE - (state.modalImages.length + state.uploadingCount);
-  const targets = list.slice(0, Math.max(0, slots));
-  if (!targets.length) return;
-
-  state.uploadingCount += targets.length;
-  renderModalImages();
-  let rawSum = 0;
-  let outSum = 0;
-  let okCount = 0;
-  for (const remoteUrl of targets) {
-    try {
-      const blob = await fetchProxiedRemoteImageBlob(remoteUrl);
-      const file = new File([blob], 'xhs.jpg', { type: blob.type || 'image/jpeg' });
-      const { dataUrl, rawBytes, outBytes } = await compressImageFileToDataUrl(file);
-      const res = await uploadCompressedImage(dataUrl);
-      if (res?.filename && !state.modalImages.includes(res.filename)) {
-        state.modalImages.push(res.filename);
-      }
-      rawSum += rawBytes;
-      outSum += res?.sizeBytes || outBytes;
-      okCount += 1;
-    } catch {
-      // 个别外链图失效时静默跳过，不打断填表
-    } finally {
-      state.uploadingCount = Math.max(0, state.uploadingCount - 1);
-      renderModalImages();
-    }
-  }
-  if (okCount > 0) {
-    state.lastUploadSummary = `已自动拉取原帖 ${okCount} 张实拍图 · ${formatBytes(rawSum)} → 压至 ${formatBytes(outSum)}`;
-    renderModalImages();
-  }
-}
-
 function looksLikeListingShareText(str = '') {
   const s = String(str || '').trim();
   if (!s) return false;
@@ -2733,7 +2592,10 @@ async function runSmartRecognize(rawText, { presetSource = '', intoOpenPlaceModa
   const ref = getSearchReference();
   showToast('正在自动识别房源信息…', { duration: 2200 });
 
+  const session = editSession;
+  const request = ++recognitionRequest;
   const parsed = await parseListingInput(text, { refLng: ref.lng, refLat: ref.lat });
+  if (request !== recognitionRequest || session !== editSession || (intoOpenPlaceModal && !$('placeModal').open)) return;
   const finalSource = presetSource || parsed.source || '';
 
   if (intoOpenPlaceModal && $('placeModal')?.open) {
@@ -2757,7 +2619,7 @@ async function runSmartRecognize(rawText, { presetSource = '', intoOpenPlaceModa
       renderModalPoiCandidates(parsed.candidates || [], 0);
       if (parsed.candidates?.[0]) applyModalLocationCandidate(parsed.candidates[0]);
     }
-    if (parsed.remoteImages?.length) importRemoteXhsImages(parsed.remoteImages);
+    if (parsed.remoteImages?.length) handleIncomingImageFiles(parsed.remoteImages, true);
     showToast('已自动提取房源信息填入表单', { type: 'success' });
     return;
   }
@@ -2796,7 +2658,7 @@ async function runSmartRecognize(rawText, { presetSource = '', intoOpenPlaceModa
     setTimeout(() => $('modalLocSearchInput')?.focus(), 120);
   }
   if (parsed.remoteImages?.length) {
-    importRemoteXhsImages(parsed.remoteImages);
+    handleIncomingImageFiles(parsed.remoteImages, true);
   } else if (parsed.loginBlocked && !parsed.title) {
     showToast('已识别链接来源；该网页需登录无法直接读取正文，可把文字一并粘入备注', { duration: 4200 });
   }
@@ -3201,41 +3063,12 @@ function openEditModal(placeId) {
   openModal('placeModal');
 }
 
-// 异步测算结束后一律按 id 重新查找最新对象再写入，绝不写到已脱离状态树的旧引用上
-async function computeCommuteFor(id, { force = false } = {}) {
-  const p = findPlace(id);
-  if (!p || p.kind === 'spot') return false;
-  const comp = state.store.company;
-  const { lng, lat } = p;
-  if (!force) {
-    const sibling = state.store.places.find(
-      (other) =>
-        other.id !== id &&
-        other.kind !== 'spot' &&
-        !state.pendingCommute.has(other.id) &&
-        other.commute?.commuteVer === 2 &&
-        distanceMeters(other.lng, other.lat, lng, lat) <= 15
-    );
-    if (sibling?.commute) {
-      p.commute = structuredClone(sibling.commute);
-      state.pendingCommute.delete(id);
-      return true;
-    }
-  }
-  state.pendingCommute.add(id);
-  try {
-    const commute = await calculateRealCommute({ fromLng: lng, fromLat: lat, toLng: comp.lng, toLat: comp.lat });
-    const latest = findPlace(id);
-    if (!latest || latest.lng !== lng || latest.lat !== lat || state.store.company !== comp) return false;
-    latest.commute = commute;
-    return true;
-  } catch (err) {
-    console.warn('通勤计算提示:', err);
-    return false;
-  } finally {
-    state.pendingCommute.delete(id);
-  }
-}
+const computeCommuteFor = createCommuteCalculator({
+  getStore: () => state.store,
+  pending: state.pendingCommute,
+  calculate: calculateRealCommute,
+  distance: distanceMeters
+});
 
 async function computeBoundaryFor(id) {
   const p = findPlace(id);
@@ -3244,7 +3077,7 @@ async function computeBoundaryFor(id) {
   try {
     const boundary = await fetchPlaceBoundary({ name, lng, lat });
     const latest = findPlace(id);
-    if (!boundary || !latest || latest.lng !== lng || latest.lat !== lat || latest.name !== name) return false;
+    if (!boundary || latest !== p || latest.kind === 'spot' || latest.lng !== lng || latest.lat !== lat || latest.name !== name) return false;
     latest.boundary = boundary;
     return true;
   } catch (err) {
@@ -3253,35 +3086,58 @@ async function computeBoundaryFor(id) {
   }
 }
 
-async function backfillMissingData() {
-  const needBoundary = state.store.places.filter(
-    (p) => p.kind !== 'spot' && (!p.boundary || p.boundary.shapeType !== 'polygon')
-  );
-  const needCommute = state.store.places.filter(
-    (p) => p.kind !== 'spot' && (!p.commute || p.commute.commuteVer !== 2)
-  );
-  needCommute.forEach((p) => state.pendingCommute.add(p.id));
-  if (needCommute.length) renderPlaceList();
-
-  let changed = false;
-  for (const p of needBoundary) changed = (await computeBoundaryFor(p.id)) || changed;
-  for (const p of needCommute) changed = (await computeCommuteFor(p.id)) || changed;
-
+let calculationBatch = 0;
+async function backfillMissingData({ report = false } = {}) {
+  if (state.readonly || state.storeLocked) return;
+  const batch = ++calculationBatch;
   const comp = state.store.company;
-  if (comp && (!comp.boundary || comp.boundary.shapeType !== 'polygon')) {
+  const active = () => batch === calculationBatch && comp === state.store.company && !state.storeLocked;
+  const targets = state.store.places.filter(p => p.kind !== 'spot' && !currentCommute(p, comp));
+  const needBoundary = state.store.places.filter(p => p.kind !== 'spot' && p.boundary?.shapeType !== 'polygon');
+  state.pendingCommute.clear();
+  targets.forEach(p => state.pendingCommute.add(p.id));
+  if (targets.length) renderPlaceList();
+  let changed = false;
+  for (const [index, p] of targets.entries()) {
+    if (!active()) return;
+    changed = (await computeCommuteFor(p.id)) || changed;
+    if (!active()) return;
+    // 中途关页最多只需补算这一小批，未完成的地点始终保留为空。
+    if (changed && ((index + 1) % 5 === 0 || index === targets.length - 1)) {
+      if (!(await persistStore())) {
+        state.pendingCommute.clear();
+        refreshAll();
+        return;
+      }
+      changed = false;
+      refreshAll();
+    }
+  }
+  if (!active()) return;
+  if (targets.length || report) {
+    refreshAll();
+    const failed = state.store.places.filter(p => p.kind !== 'spot' && !currentCommute(p, comp)).length;
+    if (failed) {
+      showToast(`还有 ${failed} 个地点未算出通勤，可点击重新测算或刷新补算`, { type: 'error', duration: 5500 });
+    } else if (report) showToast('公司位置和通勤时间已全部更新', { type: 'success' });
+  }
+  for (const p of needBoundary) {
+    if (!active()) return;
+    changed = (await computeBoundaryFor(p.id)) || changed;
+  }
+  if (active() && comp.boundary?.shapeType !== 'polygon') {
     try {
       const b = await fetchPlaceBoundary({ name: comp.name.includes('云海大厦') ? '云海大厦' : comp.name, lng: comp.lng, lat: comp.lat });
-      if (b && state.store.company === comp) {
+      if (b && active()) {
         comp.boundary = b;
         changed = true;
       }
     } catch {}
   }
-
-  if (changed) {
+  if (active() && changed) {
     await persistStore();
+    refreshAll();
   }
-  if (changed || needCommute.length) refreshAll();
 }
 
 // ==================== 地铁站卡片 ====================
@@ -3359,32 +3215,22 @@ function cancelPick() {
   $('btnPickOnMap').classList.remove('active');
 }
 
-async function recalcAllPlacesCommute() {
-  const comp = state.store.company;
-  try {
-    const b = await fetchPlaceBoundary({ name: comp.name, lng: comp.lng, lat: comp.lat });
-    if (b && state.store.company === comp) comp.boundary = b;
-  } catch {}
-  await persistStore();
+async function recalcAllPlacesCommute(company) {
+  calculationBatch++;
+  state.pendingCommute.clear();
+  changeDestination(state.store, company);
+  clearTemporaryMapLayers();
   refreshAll();
-  showToast('正在重新计算所有地点到新公司的通勤时间…');
-  const targets = state.store.places.filter((p) => p.kind !== 'spot');
-  targets.forEach((p) => {
-    p.commute = null;
-    state.pendingCommute.add(p.id);
-  });
-  const ids = targets.map((p) => p.id);
-  renderPlaceList();
-  for (const id of ids) await computeCommuteFor(id);
-  await persistStore();
-  refreshAll();
-  showToast('公司位置和通勤时间已全部更新', { type: 'success' });
+  if (!(await persistStore()) || state.store.company !== company) return;
+  showToast('正在重新计算到新公司的通勤时间…');
+  await backfillMissingData({ report: true });
 }
 
 // ==================== 弹窗（原生 <dialog>） ====================
 function openModal(id) {
   const dlg = $(id);
   if (!dlg) return;
+  if (id === 'placeModal' || id === 'smartImportModal') editSession++;
   if (id === 'settingsModal') {
     $('cfgFeishuUrl').value = state.store.settings.feishuDocUrl || DEFAULT_FEISHU_URL;
     $('cfgJsKey').value = state.store.settings.jsKey || '';
@@ -3401,6 +3247,7 @@ function openModal(id) {
 function closeModal(id) {
   const dlg = $(id);
   if (!dlg?.open || dlg.classList.contains('is-closing')) return;
+  if (id === 'placeModal' || id === 'smartImportModal') editSession++;
   dlg.classList.add('is-closing');
   setTimeout(() => {
     dlg.close();
@@ -3632,7 +3479,8 @@ function bindEvents() {
     onMove: (e) => {
       if (!widthBeforeDrag) widthBeforeDrag = wrapper.style.getPropertyValue('--sidebar-width');
       wrapper.classList.add('is-dragging');
-      const nextPx = Math.min(Math.round(window.innerWidth * 0.72), Math.max(380, e.clientX));
+      const maxWidth = window.innerWidth - (state.feishuOpen && window.innerWidth > 1100 ? 630 : 320);
+      const nextPx = Math.min(maxWidth, Math.round(window.innerWidth * 0.72), Math.max(380, e.clientX));
       wrapper.style.setProperty('--sidebar-width', `${nextPx}px`);
     },
     onEnd: () => {
@@ -3652,11 +3500,15 @@ function bindEvents() {
   $('btnSettings').addEventListener('click', () => openModal('settingsModal'));
   $('btnExportImport').addEventListener('click', () => openModal('backupModal'));
   $('saveStatus').addEventListener('click', () => {
-    if ($('saveStatus').dataset.state === 'error') persistStore();
+    if ($('saveStatus').dataset.state === 'error') {
+      persistStore().then(saved => {
+        if (saved && mapEngine?.ready) backfillMissingData();
+      });
+    }
   });
 
   document.querySelectorAll('[data-close]').forEach((btn) => btn.addEventListener('click', () => closeModal(btn.dataset.close)));
-  document.querySelectorAll('dialog.modal').forEach((dlg) => {
+  document.querySelectorAll('dialog.modal:not(#dataIssue)').forEach((dlg) => {
     dlg.addEventListener('cancel', (e) => {
       e.preventDefault();
       closeModal(dlg.id);
@@ -3715,8 +3567,7 @@ function bindEvents() {
       if (pois.length === 0) return showToast('没搜到这个地点，换个关键词试试');
       const first = pois[0];
       if (!window.confirm(`确定把公司位置更换为：\n「${first.name}」（${first.district} ${first.address}）吗？`)) return;
-      state.store.company = { id: uid('company'), name: first.name, address: `${first.district} ${first.address}`, lng: first.lng, lat: first.lat };
-      await recalcAllPlacesCommute();
+      await recalcAllPlacesCommute({ id: uid('company'), name: first.name, address: `${first.district} ${first.address}`, lng: first.lng, lat: first.lat });
     } catch (err) {
       showToast(err.message, { type: 'error' });
     }
@@ -3928,10 +3779,12 @@ function bindEvents() {
   });
 
   $('btnModalPasteParse')?.addEventListener('click', async () => {
+    const session = editSession;
     let clip = '';
     try {
       clip = (await navigator.clipboard?.readText?.()) || '';
     } catch {}
+    if (session !== editSession) return;
     const text =
       clip && looksLikeListingShareText(clip)
         ? clip
@@ -3945,7 +3798,7 @@ function bindEvents() {
   });
 
   // 状态弹出菜单选择 & 点击外部关闭
-  $('statusPopover')?.addEventListener('click', (e) => {
+  $('statusPopover')?.addEventListener('click', async (e) => {
     const item = e.target.closest('[data-status-pick]');
     if (!item) return;
     e.stopPropagation();
@@ -3959,7 +3812,7 @@ function bindEvents() {
     renderPlaceList();
     refreshMap();
     renderPeek();
-    persistStore();
+    if (!(await persistStore())) return;
     if (next && PLACE_STATUS[next]) {
       const m = PLACE_STATUS[next];
       showToast(
@@ -4139,9 +3992,10 @@ function bindEvents() {
     const house = findPlace(hid);
     if (!house) return;
     delete house.viewing;
+    if (state.activeViewingRoute) clearTemporaryMapLayers();
     closeModal('viewingQuickModal');
     refreshAll();
-    await persistStore();
+    if (!(await persistStore())) return;
     showToast(`已清除「${cleanDisplayTitle(house.name)}」的看房日程`);
   });
   $('viewingQuickForm')?.addEventListener('submit', async (e) => {
@@ -4167,21 +4021,22 @@ function bindEvents() {
       showToast('请至少填写约看日期、具体钟点或接头备注', { type: 'error' });
       return;
     }
+    const status = statusForViewing(house, nextViewing);
+    const reopened = status === 'todo' && Boolean(house.status) && house.status !== status;
     house.viewing = nextViewing;
-    if (!placeStatus(house)) {
-      house.status = 'todo';
-    }
+    if (status) house.status = status;
     closeModal('viewingQuickModal');
     state.selectedId = house.id;
     state.selectedClusterId = null;
     refreshAll();
     if (state.activeViewingRoute) {
       const routeDate = state.activeViewingRoute;
-      state.activeViewingRoute = '';
+      clearTemporaryMapLayers();
       drawTimelineRouteOnMap(routeDate);
     }
-    await persistStore();
-    showToast(`已排入看房日程：${formatViewingBadgeText(nextViewing)}`, { type: 'success' });
+    if (!(await persistStore())) return;
+    const label = isViewingArchived(house) ? '日程已归档' : reopened ? '已改为待看并重新排期' : '已排入看房日程';
+    showToast(`${label}：${formatViewingBadgeText(nextViewing)}`, { type: 'success' });
   });
   $('specLayout')?.addEventListener('input', () => syncHouseSpecsUI());
   $('specLayoutPresets')?.addEventListener('click', (e) => {
@@ -4249,6 +4104,7 @@ function bindEvents() {
   });
   let modalLocTimer = null;
   $('modalLocSearchInput')?.addEventListener('input', () => {
+    const session = editSession;
     clearTimeout(modalLocTimer);
     const q = $('modalLocSearchInput').value.trim();
     const resEl = $('modalLocResults');
@@ -4260,6 +4116,7 @@ function bindEvents() {
       try {
         const ref = getSearchReference();
         const pois = await searchRealPlaces(q, { lng: ref.lng, lat: ref.lat });
+        if (session !== editSession || q !== $('modalLocSearchInput').value.trim()) return;
         resEl._pois = pois.slice(0, 6);
         resEl.innerHTML = resEl._pois
           .map(
@@ -4459,6 +4316,10 @@ function bindEvents() {
     const houseSpecs = kind === 'house' ? collectModalHouseSpecs() : null;
     const houseViewing = kind === 'house' ? collectModalHouseViewing() : null;
     let selectedStatus = kind !== 'spot' && PLACE_STATUS[state.modalStatus] ? state.modalStatus : '';
+    const original = id && findPlace(id);
+    if (original && houseViewing && original.status === selectedStatus) {
+      selectedStatus = statusForViewing(original, houseViewing);
+    }
     if (houseViewing && !selectedStatus && !state.statusTouched) {
       selectedStatus = 'todo';
     }
@@ -4494,7 +4355,10 @@ function bindEvents() {
       }
       const geoChanged = existing.lng !== lng || existing.lat !== lat;
       needBoundary = geoChanged || existing.name !== item.name || existing.kind !== kind || !existing.boundary;
-      needCommute = kind !== 'spot' && (geoChanged || !existing.commute || existing.commute.commuteVer !== 2);
+      needCommute = kind !== 'spot' && (geoChanged || !currentCommute(existing, state.store.company));
+      if (needCommute) existing.commute = null;
+      if (needBoundary) delete existing.boundary;
+      if (geoChanged && state.activeRoute?.startsWith(id + ':')) clearTemporaryMapLayers();
       Object.assign(existing, item);
       if (!parentArea) delete existing.areaId;
       if (!selectedSource) delete existing.source;
@@ -4516,14 +4380,15 @@ function bindEvents() {
           target.boundary = parentArea.boundary;
           needBoundary = false;
         }
-        if (parentArea.commute?.commuteVer === 2) {
-          target.commute = structuredClone(parentArea.commute);
+        if (currentCommute(parentArea, state.store.company)) {
+          assignCommute(target, state.store.company, parentArea.commute);
           needCommute = false;
         }
       }
       state.store.places.unshift(target);
     }
     const targetId = target.id;
+    if (state.activeViewingRoute) clearTemporaryMapLayers();
 
     closeModal('placeModal');
     state.selectedId = targetId;
@@ -4545,15 +4410,19 @@ function bindEvents() {
     if (needCommute) state.pendingCommute.add(targetId);
     refreshAll();
     mapEngine?.panTo(lng, lat, 15);
-    persistStore(); // 先把基础信息落盘
+    if (!(await persistStore())) {
+      state.pendingCommute.delete(targetId);
+      refreshAll();
+      return;
+    }
 
     const tasks = [];
     if (needBoundary && kind !== 'spot') tasks.push(computeBoundaryFor(targetId));
     if (needCommute) tasks.push(computeCommuteFor(targetId));
-    await Promise.all(tasks);
+    const changed = (await Promise.all(tasks)).some(Boolean);
 
     if (!findPlace(targetId)) return; // 期间被删除
-    await persistStore();
+    if (changed && !(await persistStore())) return;
     refreshAll();
     showToast(`已保存：${item.name}`, { type: 'success' });
   });
@@ -4773,10 +4642,10 @@ function bindEvents() {
         state.store.places = state.store.places.filter((x) => x.id !== id);
         if (state.selectedId === id) state.selectedId = null;
         if (state.selectedClusterId === `cluster_${id}`) state.selectedClusterId = null;
-        if (state.activeRoute?.startsWith(id)) clearTemporaryMapLayers();
+        if (state.activeViewingRoute || state.activeRoute?.startsWith(id + ':')) clearTemporaryMapLayers();
         if (state.hoverId === id) setHover(null);
         refreshAll();
-        await persistStore();
+        if (!(await persistStore())) return;
         showToast(`已删除「${cleanDisplayTitle(place.name)}」`);
       }
       return;
@@ -4838,9 +4707,13 @@ function bindEvents() {
       persistStore();
     }
     $('mapTopControls')?.classList.remove('styles-open');
+    $('btnStyleToggle')?.setAttribute('aria-expanded', 'false');
   });
 
-  $('btnStyleToggle')?.addEventListener('click', () => $('mapTopControls').classList.toggle('styles-open'));
+  $('btnStyleToggle')?.addEventListener('click', () => {
+    const open = $('mapTopControls').classList.toggle('styles-open');
+    $('btnStyleToggle').setAttribute('aria-expanded', String(open));
+  });
 
   $('sortRow').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-sort]');
@@ -4889,14 +4762,14 @@ function bindEvents() {
 
   $('btnResetView').addEventListener('click', () => mapEngine?.resetDefaultView());
 
-  $('btnSaveCurrentView').addEventListener('click', () => {
+  $('btnSaveCurrentView').addEventListener('click', async () => {
     if (state.readonly) return;
     const vp = mapEngine?.getCurrentViewport();
     if (!vp) return;
     state.store.settings.defaultCenter = vp.center;
     state.store.settings.defaultZoom = vp.zoom;
     mapEngine.setDefaultViewport(vp.center, vp.zoom);
-    persistStore();
+    if (!(await persistStore())) return;
     showToast('已把当前画面设为默认视角', { type: 'success' });
   });
 
@@ -4918,7 +4791,10 @@ function bindEvents() {
     state.store.settings.jsKey = $('cfgJsKey').value.trim();
     state.store.settings.securityJsCode = $('cfgSecurityCode').value.trim();
     state.store.settings.webServiceKey = $('cfgWebServiceKey').value.trim();
-    await persistStore();
+    if (!(await persistStore())) {
+      if (!state.storeLocked) window.alert('设置未保存，请检查本机服务并重新保存。');
+      return;
+    }
     closeModal('settingsModal');
     syncTopControls();
     if (state.feishuOpen) $('feishuIframe').src = state.store.settings.feishuDocUrl;
@@ -4933,6 +4809,7 @@ function bindEvents() {
     if (state.readonly) return;
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.disabled = true;
     try {
       const parsed = JSON.parse(await file.text());
       if (!Array.isArray(parsed.places)) throw new Error('文件里没有 places 列表');
@@ -4958,30 +4835,47 @@ function bindEvents() {
           lat: Number(p.lat),
           link: safeUrl(p.link)
         }));
-      if (!window.confirm(`将用备份中的 ${valid.length} 个标记替换当前 ${state.store.places.length} 个标记。\n会先自动下载一份当前数据作为快照，确定吗？`)) return;
-      downloadBackup('恢复前快照');
+      if (valid.length !== parsed.places.length || valid.some(p => !inShenzhen(p.lng, p.lat) || !p.name.trim()) ||
+          new Set(valid.map(p => p.id)).size !== valid.length) throw new Error('备份中存在异常、重复或坐标无效的标记');
+      if (!(await saver.settled())) throw new Error('请先保存本页的修改');
+      if (!window.confirm(`将用备份中的 ${valid.length} 个标记替换当前 ${state.store.places.length} 个标记，保留本机设置和公司位置。\n恢复前将自动导出当前标记与图片，确定吗？`)) return;
+      await restoreImages(parsed.places, parsed.images);
+      if (!(await downloadBackup('恢复前快照'))) return;
+      const company = state.store.company;
+      const sameCompany = parsed.company?.lng === company.lng && parsed.company?.lat === company.lat;
+      for (const p of valid) {
+        if (!sameCompany || !currentCommute(p, company)) p.commute = null;
+      }
+      calculationBatch++;
+      state.pendingCommute.clear();
       state.store.places = valid;
       state.selectedId = null;
+      state.selectedClusterId = null;
+      clearTemporaryMapLayers();
       refreshAll();
-      await persistStore();
+      if (!(await persistStore({ replace: true }))) {
+        if (!state.storeLocked) window.alert('恢复内容未保存，请关闭对话框后重试保存。');
+        return;
+      }
+      if (mapEngine?.ready) backfillMissingData();
       closeModal('backupModal');
       showToast(`已恢复 ${valid.length} 个标记`, { type: 'success' });
     } catch (err) {
-      showToast('恢复失败：' + err.message, { type: 'error' });
+      window.alert('恢复失败：' + err.message);
     } finally {
+      e.target.disabled = false;
       e.target.value = '';
     }
   });
 }
 
-function downloadBackup(suffix = '') {
-  const blob = new Blob([JSON.stringify(state.store, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `深圳找房标记备份_${new Date().toISOString().slice(0, 10)}${suffix ? `_${suffix}` : ''}.json`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+async function downloadBackup(suffix = '') {
+  try {
+    return await exportPlaces(state.store, suffix);
+  } catch (err) {
+    window.alert('导出失败：' + err.message);
+    return false;
+  }
 }
 
 bootstrap();

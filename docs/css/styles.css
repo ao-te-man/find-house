@@ -384,7 +384,7 @@ kbd {
   position: relative;
   width: var(--sidebar-width, 48vw);
   min-width: 380px;
-  max-width: 72vw;
+  max-width: min(72vw, calc(100vw - 320px));
   height: 100%;
   flex-shrink: 0;
   z-index: 30;
@@ -530,7 +530,8 @@ kbd {
   flex: 1;
   position: relative;
   height: 100%;
-  min-width: 0;
+  container: map / inline-size;
+  min-width: min(320px, 100vw);
 }
 
 .map-canvas {
@@ -3514,7 +3515,7 @@ button.tl-time-badge:hover {
   gap: 8px;
 }
 
-.style-toggle-btn {
+.glass-pill.style-toggle-btn {
   display: none;
   padding: 0 11px;
   font-weight: 600;
@@ -5466,14 +5467,32 @@ body:not(.is-readonly) .visitor-only {
   display: block;
 }
 
+/* 分屏拖动后按地图实际宽度折叠底图，展开时单独占一行。 */
+@container map (max-width: 355px) {
+  .glass-pill.style-toggle-btn { display: inline-flex; }
+  #baseStyleGroup { display: none; }
+  .map-top-controls.styles-open #baseStyleGroup { display: inline-flex; }
+  .map-top-style-bar { flex-direction: column; align-items: flex-end; }
+  .map-top-row { gap: 5px; }
+  .map-top-row .glass-pill { padding-inline: 8px; }
+}
+
+#dataIssueText { line-height: 1.65; overflow-wrap: anywhere; }
+#btnExportDraft[hidden] { display: none; }
+.save-status[data-state="locked"] { color: var(--danger); }
+.save-status[data-state="locked"] .save-dot { background: var(--danger); }
+
+@media (min-width: 1101px) {
+  .app-shell:has(.feishu-panel:not(.hidden)) .sidebar-wrapper {
+    max-width: calc(100vw - 630px);
+  }
+}
+
 /* ==================== Tablet ==================== */
 @media (max-width: 1100px) and (min-width: 768px) {
-  .header-actions .btn span:not(.i) {
-    display: none;
-  }
   .header-actions .btn {
-    width: 32px;
-    padding: 0;
+    margin-right: 0;
+    padding-inline: 7px;
   }
   .feishu-panel {
     position: absolute;
@@ -5937,8 +5956,7 @@ body:not(.is-readonly) .visitor-only {
     height: 36px;
   }
 
-  /* 底图切换收进一个 🗺️ 按钮；2D/3D 分段开关始终保留在地图顶部可直接点按 */
-  .style-toggle-btn {
+  .glass-pill.style-toggle-btn {
     display: inline-flex;
   }
 
@@ -5948,10 +5966,6 @@ body:not(.is-readonly) .visitor-only {
 
   .map-top-controls.styles-open #baseStyleGroup {
     display: inline-flex;
-  }
-
-  #baseStyleGroup .seg-btn[data-style="standard"] {
-    display: none;
   }
 
   /* —— 手机端「全部 / 具体房子」小区分组与房源行：彻底改为上下双行移动端卡片布局，零横向滑动 —— */
