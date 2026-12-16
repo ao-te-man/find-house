@@ -3937,6 +3937,8 @@ button.tl-time-badge:hover {
 }
 
 .flight-airport-badge {
+  pointer-events: none;
+  user-select: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -3951,6 +3953,8 @@ button.tl-time-badge:hover {
 }
 
 .flight-alt-badge {
+  pointer-events: none;
+  user-select: none;
   display: inline-flex;
   align-items: center;
   padding: 2px 7px;

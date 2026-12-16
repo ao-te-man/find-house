@@ -11,7 +11,7 @@ import {
   calculateRealCommute,
   fetchPlaceBoundary,
   triggerLiveFlightCollect
-} from './api.js?v=20261216g';
+} from './api.js?v=20261216h';
 import {
   RentMapEngine,
   PLACE_KINDS,
@@ -68,7 +68,7 @@ import {
   groupStatus,
   livePriced,
   commonTitlePrefix
-} from './map-engine.js?v=20261216g';
+} from './map-engine.js?v=20261216h';
 
 const DEFAULT_CENTER = [113.888, 22.57];
 const DEFAULT_ZOOM = 12.5;
@@ -496,8 +496,6 @@ async function initMap() {
       onMapBlankClick: () => clearSelection(),
       onView3DChange: (v) => sync3DControls(v),
       onMetroStationClick: (station) => showMetroStationCard(station),
-      onFlightFeatureClick: (info) =>
-        showOverlayBanner(`${info.title}${info.detail ? ` · ${info.detail}` : ''}`, '✈️'),
       onSearchPinClick: (poi, idx) => {
         mapEngine?.focusSearchPoi(poi, idx);
         if (!state.readonly) openAddModal(poi);
@@ -3215,7 +3213,6 @@ function clearTemporaryMapLayers() {
   state.activeViewingRoute = '';
   mapEngine?.clearCommuteRoute();
   mapEngine?.clearViewingRoute();
-  mapEngine?.clearHighlightedFlight();
   mapEngine?.clearRangeCircles();
   mapEngine?.clearSearchState();
   $('activeOverlayBar').classList.add('hidden');
@@ -4775,9 +4772,6 @@ function bindEvents() {
     }
     const stats = await mapEngine.setFlightVisible(on);
     syncFlightLegend(on, stats);
-    if (on) {
-      showToast(`已加载跨 12 个月共 ${stats?.realCount || 0} 架次真实航班雷达轨迹（点任意航线可看航班号与高度）`);
-    }
   });
 
   $('flightFilterGroup')?.addEventListener('click', (e) => {
