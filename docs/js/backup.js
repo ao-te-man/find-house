@@ -1,4 +1,4 @@
-import { uploadCompressedImage } from './api.js?v=20261216f';
+import { uploadCompressedImage } from './api.js?v=20261216g';
 import { blobToDataUrl, imageUrl, isValidImgName } from './images.js';
 
 function imageNames(places) {

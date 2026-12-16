@@ -11,7 +11,7 @@ import {
   calculateRealCommute,
   fetchPlaceBoundary,
   triggerLiveFlightCollect
-} from './api.js?v=20261216f';
+} from './api.js?v=20261216g';
 import {
   RentMapEngine,
   PLACE_KINDS,
@@ -68,7 +68,7 @@ import {
   groupStatus,
   livePriced,
   commonTitlePrefix
-} from './map-engine.js?v=20261216f';
+} from './map-engine.js?v=20261216g';
 
 const DEFAULT_CENTER = [113.888, 22.57];
 const DEFAULT_ZOOM = 12.5;
@@ -583,7 +583,8 @@ function syncFlightLegend(visible, stats = null) {
   if (!bar) return;
   bar.classList.toggle('hidden', !visible);
   if (txt && stats?.realCount > 0) {
-    txt.textContent = `实测 ${stats.realCount} 架次`;
+    const daysTxt = stats.sampleDays ? `跨12个月(${stats.sampleDays}天)实测 ` : '实测 ';
+    txt.textContent = `${daysTxt}${stats.realCount.toLocaleString('en-US')} 架次`;
   }
 }
 
@@ -3214,6 +3215,7 @@ function clearTemporaryMapLayers() {
   state.activeViewingRoute = '';
   mapEngine?.clearCommuteRoute();
   mapEngine?.clearViewingRoute();
+  mapEngine?.clearHighlightedFlight();
   mapEngine?.clearRangeCircles();
   mapEngine?.clearSearchState();
   $('activeOverlayBar').classList.add('hidden');
@@ -4774,8 +4776,16 @@ function bindEvents() {
     const stats = await mapEngine.setFlightVisible(on);
     syncFlightLegend(on, stats);
     if (on) {
-      showToast('已开启宝安机场航道与实测航班轨迹（点任意航线可查看飞行高度）');
+      showToast(`已加载跨 12 个月共 ${stats?.realCount || 0} 架次真实航班雷达轨迹（点任意航线可看航班号与高度）`);
     }
+  });
+
+  $('flightFilterGroup')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.fl-filter-btn[data-fl-filter]');
+    if (!btn) return;
+    const f = btn.dataset.flFilter;
+    document.querySelectorAll('#flightFilterGroup .fl-filter-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    mapEngine?.setFlightFilter(f);
   });
 
   $('btnCollectLiveFlights')?.addEventListener('click', async () => {

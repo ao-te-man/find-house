@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="深圳找房" />
   <title>深圳找房极简地图</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8F%A0%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./css/styles.css?v=20261216f" />
+  <link rel="stylesheet" href="./css/styles.css?v=20261216g" />
 </head>
 <body class="mode-pending">
   <div id="app" class="app-shell">
@@ -173,10 +173,13 @@
         </button>
       </div>
 
-      <!-- 飞机航道图例与实时航班增采条（仅开启「航道」开关时显示在地图左上角） -->
+      <!-- 飞机航道图例与全年多日实测筛选条（仅开启「航道」开关时显示在地图左上角） -->
       <div id="flightLegendBar" class="flight-legend-bar glass hidden">
-        <span class="fl-item"><i class="fl-line is-arr"></i>降落进近</span>
-        <span class="fl-item"><i class="fl-line is-dep"></i>起飞离场</span>
+        <div class="fl-filter-group" id="flightFilterGroup" role="group" aria-label="进出港航迹筛选">
+          <button type="button" class="fl-filter-btn active" data-fl-filter="all">全部</button>
+          <button type="button" class="fl-filter-btn" data-fl-filter="arrival"><i class="fl-line is-arr"></i>降落</button>
+          <button type="button" class="fl-filter-btn" data-fl-filter="departure"><i class="fl-line is-dep"></i>起飞</button>
+        </div>
         <span class="fl-item"><i class="fl-band"></i>东跑道低空噪音带</span>
         <span id="flightStatsText" class="fl-stats"></span>
         <button type="button" id="btnCollectLiveFlights" class="fl-collect-btn owner-only" title="从公开 ADS-B 雷达抓取当前深圳上空正在起降的真飞机轨迹并叠加保存">抓实时航班</button>
@@ -602,6 +605,6 @@
   <!-- 看房标记一键选择菜单（点任意卡片上的「标记」直接弹出，免循环盲点） -->
   <div id="statusPopover" class="status-popover glass hidden" role="menu" aria-label="选择看房状态"></div>
 
-  <script type="module" src="./js/app.js?v=20261216f"></script>
+  <script type="module" src="./js/app.js?v=20261216g"></script>
 </body>
 </html>
